@@ -3,7 +3,8 @@
 # The Tirion provider profile and model each agent runs on
 # (passed as --build-provider-profile and --build-base-model).
 models:
-  fixer: { profile: claude-plan, model: claude-sonnet-5-5 }
+  # Sonnet 5.6: with 5.5, Tirion runs died whenever the tests outlasted its 10-second shell window (Dec 22 and 23).
+  fixer: { profile: claude-plan, model: claude-sonnet-5-6 }
   mapper: { profile: claude-plan, model: claude-haiku-5-5 }
   verifier: { profile: claude-plan, model: claude-sonnet-5-5 }
   reporter: { profile: claude-plan, model: claude-haiku-5-5 }
