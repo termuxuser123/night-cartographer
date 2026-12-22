@@ -42,5 +42,5 @@ function glyphPath(char: string, at: number): string {
 export function pixelText(text: string, scale: number, className = ""): string {
   const letters = [...text.toUpperCase()];
   const width = Math.max(1, letters.length * 6 - 1);
-  return `<svg class="px ${esc(className)}" role="img" aria-label="${esc(text)}" width="${width * scale}" height="${7 * scale}" viewBox="0 0 ${width} 7" shape-rendering="crispEdges"><path fill="currentColor" d="${letters.map(glyphPath).join("")}"/></svg>`;
+  return `<svg class="px ${esc(className)}" role="img" aria-label="${esc(text)}" width="${width * scale}" height="${7 * scale}" viewBox="0 0 ${width} 7" shape-rendering="crispEdges"><path fill="currentColor" d="${letters.map((char, at) => glyphPath(char, at)).join("")}"/></svg>`;
 }

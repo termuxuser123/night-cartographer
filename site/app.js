@@ -120,7 +120,7 @@
 	function pixelText(text, scale, className = "") {
 		const letters = [...text.toUpperCase()];
 		const width = Math.max(1, letters.length * 6 - 1);
-		return `<svg class="px ${esc(className)}" role="img" aria-label="${esc(text)}" width="${width * scale}" height="${7 * scale}" viewBox="0 0 ${width} 7" shape-rendering="crispEdges"><path fill="currentColor" d="${letters.map(glyphPath).join("")}"/></svg>`;
+		return `<svg class="px ${esc(className)}" role="img" aria-label="${esc(text)}" width="${width * scale}" height="${7 * scale}" viewBox="0 0 ${width} 7" shape-rendering="crispEdges"><path fill="currentColor" d="${letters.map((char, at) => glyphPath(char, at)).join("")}"/></svg>`;
 	}
 	// src/report/plain.ts
 	/** Plain words for what tools say: SonarQube messages, error texts and long reasons, each cut to one line. */
