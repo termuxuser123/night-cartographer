@@ -3,7 +3,7 @@ import type { Report } from "./report.js";
 import type { Sound } from "./sound.js";
 import { isBadNight } from "./tour.js";
 
-/** Night terminal, sunrise, phone, desk. It plays by itself in under ten seconds, and any key or click skips it. */
+/** Night terminal, sunrise, phone, desk. It waits on a start card; once played it takes under ten seconds, and any key or click skips it. */
 
 export interface HandAngles {
   readonly hour: number;
@@ -96,24 +96,51 @@ export interface IntroOptions {
   readonly report: Report;
   readonly scene: string;
   readonly sound: Sound;
+  /** Reduced motion: no sunrise, just a short fade to the desk. */
+  readonly calm: boolean;
   readonly onDone: () => void;
 }
 
-/** Plays the intro inside `intro`; `onDone` runs once, when it ends or is skipped. */
-export function playIntro(intro: HTMLElement, { report, scene, sound, onDone }: IntroOptions): void {
+export interface IntroControls {
+  /** Starts the animation; nothing moves before this. */
+  play(): void;
+  /** Ends the intro now, played or not. */
+  skip(): void;
+}
+
+export const FADE_MS = 400;
+
+/** The scene's clock hands, set still (not animated) to where the shift began. */
+function setHands(stage: ParentNode, start: string, end: string): void {
+  const { from } = clockTurn(start, end);
+  for (const [selector, angle] of [["#clock-hour", from.hour], ["#clock-minute", from.minute]] as const) {
+    const hand = stage.querySelector<SVGElement>(selector);
+    if (hand !== null) hand.style.transform = `rotate(${angle}deg)`;
+  }
+}
+
+/**
+ * Lays out the intro's first frame, still, and returns what starts or ends it; `onDone` runs once, when it ends or is skipped.
+ * Null when the page lacks the parts, and then `onDone` has already run.
+ */
+export function prepareIntro(intro: HTMLElement, { report, scene, sound, calm, onDone }: IntroOptions): IntroControls | null {
   const stage = intro.querySelector<HTMLElement>("#stage");
   const term = intro.querySelector<HTMLElement>("#term");
   const answer = intro.querySelector<HTMLElement>("#answer");
   const doc = intro.ownerDocument;
   if (stage === null || term === null || answer === null) {
     onDone();
-    return;
+    return null;
   }
   stage.innerHTML = scene;
   dressScene(stage, report);
   term.innerHTML = terminalHtml(report);
+  const startShift = clockOf(report.facts.start, report);
+  const endShift = clockOf(report.facts.end, report);
+  setHands(stage, startShift, endShift);
 
   let over = false;
+  let timers: ReturnType<typeof setTimeout>[] = [];
   const finish = (): void => {
     if (over) return;
     over = true;
@@ -141,8 +168,6 @@ export function playIntro(intro: HTMLElement, { report, scene, sound, onDone }: 
     event.stopPropagation();
     finish();
   };
-  const startShift = clockOf(report.facts.start, report);
-  const endShift = clockOf(report.facts.end, report);
   const steps: [number, () => void][] = [
     ...[...COMMAND].map((_, i): [number, () => void] => [TYPE_FROM + i * TYPE_EVERY, () => setText(term, "#typed", COMMAND.slice(0, i + 1))]),
     [ZOOM_AT, () => { leaveTerminal(intro, term); sound.play((s) => s.zoom("out")); }],
@@ -159,10 +184,19 @@ export function playIntro(intro: HTMLElement, { report, scene, sound, onDone }: 
     }],
     [INTRO_MS, finish],
   ];
-  const { from } = clockTurn(startShift, endShift);
-  animate(stage, "#clock-hour", move(`rotate(${from.hour}deg)`, `rotate(${from.hour}deg)`), 0, 1);
-  animate(stage, "#clock-minute", move(`rotate(${from.minute}deg)`, `rotate(${from.minute}deg)`), 0, 1);
-  const timers = steps.map(([at, run]) => setTimeout(run, at));
-  doc.addEventListener("keydown", onKey, true);
-  doc.addEventListener("click", onClick, true);
+  return {
+    play() {
+      if (over) return;
+      intro.classList.remove("waiting");
+      if (calm) {
+        intro.animate(fade(1, 0), { duration: FADE_MS, easing: "ease-out", fill: "forwards" });
+        timers = [setTimeout(finish, FADE_MS)];
+      } else {
+        timers = steps.map(([at, run]) => setTimeout(run, at));
+      }
+      doc.addEventListener("keydown", onKey, true);
+      doc.addEventListener("click", onClick, true);
+    },
+    skip: finish,
+  };
 }

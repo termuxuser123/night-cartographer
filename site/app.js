@@ -1,4 +1,27 @@
 (function() {
+	// src/page/seen.ts
+	/** Whether this browser has been through the intro: kept in localStorage, which can throw (file://, private modes). */
+	const SEEN_KEY = "nightdesk.introSeen";
+	/** `storage` is a getter because even reaching `localStorage` can throw. */
+	function seenIn(storage) {
+		return {
+			read() {
+				try {
+					return storage().getItem(SEEN_KEY) === "1";
+				} catch {
+					return false;
+				}
+			},
+			write() {
+				try {
+					storage().setItem(SEEN_KEY, "1");
+					return true;
+				} catch {
+					return false;
+				}
+			}
+		};
+	}
 	// src/page/cola.ts
 	/** Rock, paper, scissors for a night cola. The cola does nothing. */
 	const HANDS = [
@@ -1654,20 +1677,35 @@
 			fill: "forwards"
 		});
 	}
-	/** Plays the intro inside `intro`; `onDone` runs once, when it ends or is skipped. */
-	function playIntro(intro, { report, scene, sound, onDone }) {
+	/** The scene's clock hands, set still (not animated) to where the shift began. */
+	function setHands(stage, start, end) {
+		const { from } = clockTurn(start, end);
+		for (const [selector, angle] of [["#clock-hour", from.hour], ["#clock-minute", from.minute]]) {
+			const hand = stage.querySelector(selector);
+			if (hand !== null) hand.style.transform = `rotate(${angle}deg)`;
+		}
+	}
+	/**
+	* Lays out the intro's first frame, still, and returns what starts or ends it; `onDone` runs once, when it ends or is skipped.
+	* Null when the page lacks the parts, and then `onDone` has already run.
+	*/
+	function prepareIntro(intro, { report, scene, sound, calm, onDone }) {
 		const stage = intro.querySelector("#stage");
 		const term = intro.querySelector("#term");
 		const answer = intro.querySelector("#answer");
 		const doc = intro.ownerDocument;
 		if (stage === null || term === null || answer === null) {
 			onDone();
-			return;
+			return null;
 		}
 		stage.innerHTML = scene;
 		dressScene(stage, report);
 		term.innerHTML = terminalHtml(report);
+		const startShift = clockOf(report.facts.start, report);
+		const endShift = clockOf(report.facts.end, report);
+		setHands(stage, startShift, endShift);
 		let over = false;
+		let timers = [];
 		const finish = () => {
 			if (over) return;
 			over = true;
@@ -1700,8 +1738,6 @@
 			event.stopPropagation();
 			finish();
 		};
-		const startShift = clockOf(report.facts.start, report);
-		const endShift = clockOf(report.facts.end, report);
 		const steps = [
 			...[...COMMAND].map((_, i) => [TYPE_FROM + i * TYPE_EVERY, () => setText(term, "#typed", COMMAND.slice(0, i + 1))]),
 			[ZOOM_AT, () => {
@@ -1726,12 +1762,23 @@
 			}],
 			[INTRO_MS, finish]
 		];
-		const { from } = clockTurn(startShift, endShift);
-		animate(stage, "#clock-hour", move(`rotate(${from.hour}deg)`, `rotate(${from.hour}deg)`), 0, 1);
-		animate(stage, "#clock-minute", move(`rotate(${from.minute}deg)`, `rotate(${from.minute}deg)`), 0, 1);
-		const timers = steps.map(([at, run]) => setTimeout(run, at));
-		doc.addEventListener("keydown", onKey, true);
-		doc.addEventListener("click", onClick, true);
+		return {
+			play() {
+				if (over) return;
+				intro.classList.remove("waiting");
+				if (calm) {
+					intro.animate(fade(1, 0), {
+						duration: 400,
+						easing: "ease-out",
+						fill: "forwards"
+					});
+					timers = [setTimeout(finish, 400)];
+				} else timers = steps.map(([at, run]) => setTimeout(run, at));
+				doc.addEventListener("keydown", onKey, true);
+				doc.addEventListener("click", onClick, true);
+			},
+			skip: finish
+		};
 	}
 	// src/page/sound.ts
 	/** Off until someone turns it on: browsers play nothing before a click anyway. */
@@ -1753,49 +1800,125 @@
 		};
 	}
 	// src/page/start.ts
+	const REPLAY_LINK = "<a class=\"tool\" href=\"#replay-intro\" data-replay-intro>Replay intro</a>";
+	const NO_LINKS = {
+		report: null,
+		onboarding: null
+	};
 	/** Fills the page; false when there is no report, and then the page's own message stays. */
-	function startPage(doc, { data, sfx, calm, random }) {
+	function startPage(doc, { data, sfx, calm, random, seen }) {
 		const { NIGHTSHIFT_REPORT: report, NIGHTSHIFT_LINKS: links, NIGHTSHIFT_SCENE: scene } = data;
 		const intro = doc.querySelector("#intro");
 		if (report === void 0 || intro === null) return false;
+		const template = intro.cloneNode(true);
 		const sound = makeSound(sfx);
+		const page = doc.querySelector("#page");
 		doc.title = `Morning report, ${report.date}`;
-		for (const slot of doc.querySelectorAll("[data-plain]")) slot.innerHTML = plainLinks(links ?? {
-			report: null,
-			onboarding: null
-		});
-		const mutes = [...doc.querySelectorAll("[data-mute]")];
-		for (const button of mutes) button.addEventListener("click", () => {
-			sound.toggle();
-			for (const b of mutes) {
+		const fillLinks = (root) => {
+			for (const slot of root.querySelectorAll("[data-plain]")) slot.innerHTML = plainLinks(links ?? NO_LINKS) + (scene !== void 0 && slot.closest("#page") !== null ? REPLAY_LINK : "");
+		};
+		const showSound = () => {
+			for (const b of doc.querySelectorAll("[data-mute]")) {
 				b.textContent = sound.on ? "Sound on" : "Sound off";
 				b.setAttribute("aria-pressed", String(sound.on));
 			}
-		});
+		};
+		const toggleSound = () => {
+			sound.toggle();
+			showSound();
+		};
+		fillLinks(doc);
 		const desk = setUpDesk(doc, {
 			report,
 			sound,
 			calm,
 			random
 		});
-		const page = doc.querySelector("#page");
+		let toured = false;
+		let playing = false;
 		const open = () => {
+			playing = false;
 			page?.removeAttribute("inert");
+			if (toured) return;
+			toured = true;
 			desk.startTour();
 		};
-		if (calm || scene === void 0) {
+		/** Dresses `el` as the intro's first frame; null when the page lacks its parts, and then it is gone. */
+		const mount = (el, onDone) => {
+			playing = true;
+			page?.setAttribute("inert", "");
+			el.hidden = false;
+			el.classList.add("waiting");
+			const controls = prepareIntro(el, {
+				report,
+				scene: scene ?? "",
+				sound,
+				calm,
+				onDone
+			});
+			if (controls === null) el.remove();
+			return controls;
+		};
+		doc.addEventListener("click", (event) => {
+			const target = event.target instanceof Element ? event.target : null;
+			if (target?.closest("[data-mute]")) toggleSound();
+			else if (target?.closest("[data-replay-intro]")) {
+				event.preventDefault();
+				if (!playing) replay();
+			}
+		});
+		const replay = () => {
+			const el = template.cloneNode(true);
+			el.querySelector("#start")?.remove();
+			doc.body.prepend(el);
+			fillLinks(el);
+			showSound();
+			mount(el, () => {
+				open();
+				doc.querySelector("main")?.focus({ preventScroll: true });
+			})?.play();
+		};
+		if (scene === void 0 || seen.read()) {
 			intro.remove();
 			open();
 			return true;
 		}
-		page?.setAttribute("inert", "");
-		intro.hidden = false;
-		playIntro(intro, {
-			report,
-			scene,
-			sound,
-			onDone: open
+		const controls = mount(intro, () => {
+			seen.write();
+			open();
 		});
+		const pickUp = intro.querySelector("#pickup");
+		const skipToReport = intro.querySelector("#skip-report");
+		if (controls === null) return true;
+		if (pickUp === null || skipToReport === null) {
+			controls.play();
+			return true;
+		}
+		const leave = () => doc.removeEventListener("keydown", onKey, true);
+		const begin = () => {
+			leave();
+			intro.querySelector("#start")?.remove();
+			if (!sound.on) toggleSound();
+			controls.play();
+		};
+		const skip = () => {
+			leave();
+			controls.skip();
+		};
+		const onKey = (event) => {
+			if (event.ctrlKey || event.metaKey || event.altKey) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				skip();
+			} else if (event.key === "Enter" && !(event.target instanceof Element && event.target.closest("a, [data-mute], #skip-report"))) {
+				event.preventDefault();
+				begin();
+			}
+		};
+		pickUp.addEventListener("click", begin);
+		skipToReport.addEventListener("click", skip);
+		doc.addEventListener("keydown", onKey, true);
+		pickUp.focus();
 		return true;
 	}
 	// src/page/main.ts
@@ -1803,6 +1926,7 @@
 		data: window,
 		sfx: typeof SFX === "undefined" ? void 0 : SFX,
 		calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
+		seen: seenIn(() => localStorage),
 		random: () => (crypto.getRandomValues(/* @__PURE__ */ new Uint32Array(1))[0] ?? 0) / 2 ** 32
 	});
 })();

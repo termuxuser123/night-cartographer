@@ -2,7 +2,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clockTurn, handAngles, INTRO_MS } from "./intro.js";
+import { clockTurn, FADE_MS, handAngles, INTRO_MS } from "./intro.js";
+import { SEEN_KEY, seenIn, type Seen } from "./seen.js";
 import { ANY_NIGHT, BAD_NIGHT, lineFor, quipFor } from "./signoffs.js";
 import type { Sfx } from "./sound.js";
 import { startPage, type StartOptions } from "./start.js";
@@ -19,9 +20,23 @@ const press = (key: string, on: Element = document.body, more: KeyboardEventInit
 
 const fakeSfx = (): Sfx => ({ unlock: vi.fn(), setMuted: vi.fn(), zoom: vi.fn(), blinds: vi.fn(), birds: vi.fn(), lampClick: vi.fn(), shiftChime: vi.fn(), ringStart: vi.fn(), ringStop: vi.fn(), beep: vi.fn() });
 
+/** A browser that has, or has not, been through the intro; `write` is spied on. */
+const seenFlag = (value: boolean): Seen & { readonly write: ReturnType<typeof vi.fn<() => boolean>> } => ({ read: () => value, write: vi.fn(() => true) });
+
+/** Opens the page as a returning visitor, who goes straight to the report; pass `seen: seenFlag(false)` for a first visit. */
 function start(options: Partial<StartOptions> = {}): boolean {
-  return startPage(document, { data: { NIGHTSHIFT_REPORT: dec22(), NIGHTSHIFT_LINKS: LINKS, NIGHTSHIFT_SCENE: site("assets/scene.svg") }, sfx: undefined, calm: true, random: () => 0, ...options });
+  return startPage(document, { data: { NIGHTSHIFT_REPORT: dec22(), NIGHTSHIFT_LINKS: LINKS, NIGHTSHIFT_SCENE: site("assets/scene.svg") }, sfx: undefined, calm: true, random: () => 0, seen: seenFlag(true), ...options });
 }
+
+/** A first visit: the intro waits on its start card. */
+const firstVisit = (options: Partial<StartOptions> = {}): Seen & { readonly write: ReturnType<typeof vi.fn<() => boolean>> } => {
+  const seen = seenFlag(false);
+  start({ calm: false, seen, ...options });
+  return seen;
+};
+const pickUp = (): void => $("#pickup").click();
+/** The phone rings at 6.4s; this is past it and before the intro ends. */
+const RING_BY = 6500;
 
 let page: AbortController;
 
@@ -47,8 +62,8 @@ afterEach(() => {
 describe("the intro", () => {
   it("shows a fact at once, binds the scene to the run, and ends by itself in under ten seconds", () => {
     const sfx = fakeSfx();
-    start({ calm: false, sfx });
-    $("#intro [data-mute]").click();
+    firstVisit({ sfx });
+    pickUp();
     expect(text("#term")).toContain("38 runs were lost to the same error");
     expect(text("#scene-verdict")).toBe("BAD NIGHT");
     expect([text("#scene-shift"), text("#scene-end")]).toEqual(["05:44–13:44", "13:44"]);
@@ -65,7 +80,8 @@ describe("the intro", () => {
   });
 
   it("is skipped by any key, but not by Tab, shortcuts, or the controls that stay", () => {
-    start({ calm: false });
+    firstVisit();
+    pickUp();
     press("Tab");
     press("r", document.body, { ctrlKey: true });
     press("Enter", $("#intro [data-mute]"));
@@ -77,23 +93,20 @@ describe("the intro", () => {
   });
 
   it("is skipped by a click anywhere else", () => {
-    start({ calm: false });
+    firstVisit();
+    pickUp();
     $("#term").click();
     expect(document.querySelector("#intro")).toBeNull();
     vi.advanceTimersByTime(INTRO_MS);
     expect(text("#line")).toBe(text("#live"));
   });
 
-  it("does not play for reduced motion", () => {
-    start();
-    expect(document.querySelector("#intro")).toBeNull();
-    expect(text("#line")).toContain("Rough night");
-  });
-
   it("goes on to the desk when its parts are missing", () => {
     $("#answer").remove();
-    start({ calm: false });
+    const seen = firstVisit();
     expect(mode()).toBe("tour");
+    expect(document.querySelector("#intro")).toBeNull();
+    expect(seen.write).toHaveBeenCalledOnce();
   });
 
   it("turns the clock forward from start to end", () => {
@@ -102,6 +115,241 @@ describe("the intro", () => {
   });
 });
 
+describe("the start card", () => {
+  const animated = (): number => vi.mocked(Element.prototype.animate).mock.calls.length;
+
+  it("shows the first frame still, with the primary button focused, and animates nothing until a press", () => {
+    firstVisit();
+    expect($("#intro").hidden).toBe(false);
+    expect($("#intro").classList.contains("waiting")).toBe(true);
+    expect([...document.querySelectorAll("#start button")].map((b) => b.textContent)).toEqual(["Pick up the night shift", "Skip to the report"]);
+    expect(document.activeElement).toBe($("#pickup"));
+    expect(text("#term")).toContain("38 runs were lost to the same error");
+    expect(text("#scene-verdict")).toBe("BAD NIGHT");
+    expect($("#clock-hour").style.transform).toMatch(/^rotate\(/);
+    expect($("#page").hasAttribute("inert")).toBe(true);
+    vi.advanceTimersByTime(INTRO_MS * 2);
+    expect(animated()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(text("#typed")).toBe("");
+    expect($("#answer").hidden).toBe(true);
+    expect(document.querySelector("#intro")).not.toBeNull();
+  });
+  it("hides the skip hint while it waits, and only ignores keys that are not Enter or Escape", () => {
+    firstVisit();
+    press("x");
+    press("Enter", document.body, { ctrlKey: true });
+    $("#term").click();
+    expect(document.querySelector("#start")).not.toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("turns sound on and plays the intro with it when picked up", () => {
+    const sfx = fakeSfx();
+    firstVisit({ sfx });
+    expect(sfx.unlock).not.toHaveBeenCalled();
+    pickUp();
+    expect(sfx.unlock).toHaveBeenCalledOnce();
+    expect(sfx.setMuted).toHaveBeenLastCalledWith(false);
+    expect(document.querySelector("#start")).toBeNull();
+    expect($("#intro [data-mute]").textContent).toBe("Sound on");
+    vi.advanceTimersByTime(RING_BY);
+    expect(sfx.zoom).toHaveBeenCalledWith("out");
+    expect(sfx.birds).toHaveBeenCalled();
+    expect(sfx.ringStart).toHaveBeenCalledOnce();
+    expect(text("#typed")).toBe("handover");
+    expect(animated()).toBeGreaterThan(0);
+  });
+  it("starts on Enter, even with sound, and not twice", () => {
+    const sfx = fakeSfx();
+    firstVisit({ sfx });
+    expect(press("Enter", $("#pickup"))).toBe(false);
+    expect(sfx.unlock).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(INTRO_MS - 1);
+    expect(document.querySelector("#intro")).not.toBeNull();
+  });
+  it("leaves sound off when skipped with the button, and goes to the report", () => {
+    const sfx = fakeSfx();
+    const seen = firstVisit({ sfx });
+    $("#skip-report").click();
+    expect(sfx.unlock).not.toHaveBeenCalled();
+    expect(document.querySelector("#intro")).toBeNull();
+    expect($("#page").hasAttribute("inert")).toBe(false);
+    expect(mode()).toBe("tour");
+    expect($("[data-mute]").textContent).toBe("Sound off");
+    expect(seen.write).toHaveBeenCalledOnce();
+    expect(animated()).toBe(0);
+  });
+  it("skips on Escape and keeps Enter on the skip button, the plain links and the sound toggle", () => {
+    const sfx = fakeSfx();
+    firstVisit({ sfx });
+    press("Enter", $("#skip-report"));
+    press("Enter", $("#intro [data-mute]"));
+    press("Enter", document.body, { metaKey: true });
+    expect(document.querySelector("#start")).not.toBeNull();
+    expect(press("Escape")).toBe(false);
+    expect(document.querySelector("#intro")).toBeNull();
+    expect(sfx.unlock).not.toHaveBeenCalled();
+    press("Enter");
+    expect(sfx.unlock).not.toHaveBeenCalled();
+  });
+  it("keeps the sound toggle working on the card, in the intro and on the desk", () => {
+    const sfx = fakeSfx();
+    firstVisit({ sfx });
+    $("#intro [data-mute]").click();
+    expect(sfx.unlock).toHaveBeenCalledOnce();
+    expect($("#intro [data-mute]").textContent).toBe("Sound on");
+    $("#skip-report").click();
+    expect($("#page [data-mute]").textContent).toBe("Sound on");
+    $("#page [data-mute]").click();
+    expect($("#page [data-mute]").textContent).toBe("Sound off");
+    expect(sfx.setMuted).toHaveBeenLastCalledWith(true);
+  });
+  it("starts the intro by itself when the card is missing", () => {
+    $("#start").remove();
+    firstVisit();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    vi.advanceTimersByTime(INTRO_MS);
+    expect(document.querySelector("#intro")).toBeNull();
+  });
+  it("opens the page when the intro lacks its parts", () => {
+    $("#stage").remove();
+    const seen = firstVisit();
+    expect(document.querySelector("#intro")).toBeNull();
+    expect($("#page").hasAttribute("inert")).toBe(false);
+    expect(seen.write).toHaveBeenCalledOnce();
+  });
+  it("writes the seen flag when the intro finishes by itself", () => {
+    const seen = firstVisit();
+    pickUp();
+    expect(seen.write).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(INTRO_MS);
+    expect(seen.write).toHaveBeenCalledOnce();
+    expect(mode()).toBe("tour");
+  });
+  it("goes straight to the report for a returning visitor, with a Replay intro link", () => {
+    start();
+    expect(document.querySelector("#intro")).toBeNull();
+    expect($("#page").hasAttribute("inert")).toBe(false);
+    expect([...document.querySelectorAll(".tools a")].map((a) => a.textContent)).toEqual(["Plain report", "Onboarding", "Replay intro"]);
+    expect(document.querySelectorAll("[data-replay-intro]")).toHaveLength(1);
+  });
+  it("has no replay link without a scene to play", () => {
+    start({ data: { NIGHTSHIFT_REPORT: dec22(), NIGHTSHIFT_LINKS: LINKS } });
+    expect(document.querySelector("[data-replay-intro]")).toBeNull();
+    expect(document.querySelector("#intro")).toBeNull();
+  });
+  it("replays the intro on request, once at a time, and leaves the tour alone", () => {
+    const sfx = fakeSfx();
+    const seen = seenFlag(true);
+    start({ calm: false, sfx, seen });
+    expect(mode()).toBe("tour");
+    $("#skip").click();
+    const replay = $("[data-replay-intro]");
+    const opened = vi.spyOn(HTMLElement.prototype, "focus");
+    replay.click();
+    expect($("#intro").hidden).toBe(false);
+    expect(document.querySelector("#start")).toBeNull();
+    expect($("#page").hasAttribute("inert")).toBe(true);
+    expect(text("#term")).toContain("38 runs were lost to the same error");
+    expect(document.querySelectorAll("#intro [data-plain] a")).toHaveLength(2);
+    replay.click();
+    expect(document.querySelectorAll("#intro")).toHaveLength(1);
+    vi.advanceTimersByTime(INTRO_MS - 1);
+    expect(text("#typed")).toBe("handover");
+    vi.advanceTimersByTime(1);
+    expect(document.querySelector("#intro")).toBeNull();
+    expect($("#page").hasAttribute("inert")).toBe(false);
+    expect(seen.write).not.toHaveBeenCalled();
+    expect(opened.mock.contexts.some((el) => (el as HTMLElement).tagName === "MAIN")).toBe(true);
+    expect(mode()).not.toBe("tour");
+    $("[data-replay-intro]").click();
+    expect($("#intro").hidden).toBe(false);
+  });
+  it("replays with the sound as the reader left it", () => {
+    const sfx = fakeSfx();
+    start({ calm: false, sfx });
+    $("#page [data-mute]").click();
+    $("[data-replay-intro]").click();
+    expect($("#intro [data-mute]").textContent).toBe("Sound on");
+    vi.advanceTimersByTime(RING_BY);
+    expect(sfx.ringStart).toHaveBeenCalledOnce();
+  });
+  it("keeps the card for reduced motion, and goes to the desk with a short fade, no sunrise", () => {
+    const sfx = fakeSfx();
+    const seen = seenFlag(false);
+    start({ calm: true, sfx, seen });
+    expect($("#pickup")).toBe(document.activeElement);
+    expect(animated()).toBe(0);
+    pickUp();
+    expect(sfx.unlock).toHaveBeenCalledOnce();
+    expect(animated()).toBe(1);
+    expect(vi.mocked(Element.prototype.animate).mock.calls[0]?.[1]).toMatchObject({ duration: FADE_MS });
+    expect(document.querySelector("#intro")).not.toBeNull();
+    vi.advanceTimersByTime(FADE_MS);
+    expect(document.querySelector("#intro")).toBeNull();
+    expect(document.querySelector("#typed")).toBeNull();
+    expect(seen.write).toHaveBeenCalledOnce();
+    expect(mode()).toBe("tour");
+    expect(animated()).toBe(1);
+  });
+  it("lets a key skip the reduced-motion fade", () => {
+    start({ calm: true, seen: seenFlag(false) });
+    pickUp();
+    press("x");
+    expect(document.querySelector("#intro")).toBeNull();
+  });
+});
+
+describe("the seen flag", () => {
+  const storage = (): Storage & { items: Map<string, string> } => {
+    const items = new Map<string, string>();
+    return { items, getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) } as unknown as Storage & { items: Map<string, string> };
+  };
+  it("is kept under nightdesk.introSeen", () => {
+    const store = storage();
+    const seen = seenIn(() => store);
+    expect(SEEN_KEY).toBe("nightdesk.introSeen");
+    expect(seen.read()).toBe(false);
+    expect(seen.write()).toBe(true);
+    expect(store.items.get("nightdesk.introSeen")).toBe("1");
+    expect(seen.read()).toBe(true);
+    expect(seenIn(() => store).read()).toBe(true);
+  });
+  it("reads an unrelated value as not seen", () => {
+    const store = storage();
+    store.setItem(SEEN_KEY, "0");
+    expect(seenIn(() => store).read()).toBe(false);
+  });
+  it("shrugs off a storage that throws, on reading and on writing", () => {
+    const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } };
+    const seen = seenIn(() => broken);
+    expect(seen.read()).toBe(false);
+    expect(seen.write()).toBe(false);
+  });
+  it("shrugs off a localStorage that cannot even be reached", () => {
+    const seen = seenIn(() => { throw new DOMException("denied", "SecurityError"); });
+    expect(seen.read()).toBe(false);
+    expect(seen.write()).toBe(false);
+  });
+  it("still plays the intro and finishes it when storage throws", () => {
+    const seen = seenIn(() => { throw new Error("denied"); });
+    start({ calm: false, seen });
+    expect($("#start")).not.toBeNull();
+    $("#skip-report").click();
+    expect(document.querySelector("#intro")).toBeNull();
+    expect(mode()).toBe("tour");
+  });
+  it("opens straight on the report once a skipped intro was remembered", () => {
+    const store = storage();
+    const seen = seenIn(() => store);
+    start({ calm: false, seen });
+    $("#skip-report").click();
+    document.body.innerHTML = (site("index.html").split("<body>")[1] ?? "").replace(/<script.*<\/script>/g, "");
+    start({ calm: false, seen: seenIn(() => store) });
+    expect(document.querySelector("#intro")).toBeNull();
+    expect(mode()).toBe("tour");
+  });
+});
 describe("the page", () => {
   it("keeps its own message when there is no report", () => {
     expect(start({ data: {} })).toBe(false);
@@ -111,7 +359,7 @@ describe("the page", () => {
   it("always shows the plain copies and mute, and plays sound only when asked", () => {
     const sfx = fakeSfx();
     start({ sfx });
-    expect([...document.querySelectorAll(".tools a")].map((a) => a.getAttribute("href"))).toEqual(["morning-report.md", "onboarding.md"]);
+    expect([...document.querySelectorAll(".tools a")].map((a) => a.getAttribute("href"))).toEqual(["morning-report.md", "onboarding.md", "#replay-intro"]);
     expect(sfx.unlock).not.toHaveBeenCalled();
     const mute = $(".tools [data-mute]");
     mute.click();

@@ -12,10 +12,14 @@
   <div id="stage" aria-hidden="true"></div>
   <section id="term" aria-label="Night terminal"></section>
   <button id="answer" type="button" hidden>Pick up the phone</button>
+  <div id="start" role="group" aria-label="Start">
+    <button id="pickup" class="primary" type="button">Pick up the night shift</button>
+    <button id="skip-report" type="button">Skip to the report</button>
+  </div>
   <div class="intro-bar">
     <button class="tool" type="button" data-mute aria-pressed="false">Sound off</button>
     <span data-plain></span>
-    <button class="tool" type="button">Skip intro (any key)</button>
+    <button class="tool" type="button" data-skip-hint>Skip intro (any key)</button>
   </div>
 </div>
 <div id="page">
