@@ -28,9 +28,9 @@ This guide was checked by an AI and by plain code, not by a person; every line c
 
 Places where a doc and the code say different things. A doc may be out of date, or the code may not do what its author meant: nobody has decided which. Treat each as a question to ask, not as a verdict.
 
-- Docs say: ACTUAL_DATA_DIR default is /data if it exists, else / (`packages/docs/docs/config/index.md:25`) / Code says: ACTUAL_DATA_DIR default is projectRoot when NODE_ENV=test, else defaultDataDir (`packages/sync-server/src/load-config.ts:100`)  
-  _Found by the Mapper, checked by its verifier, not by a person._
 - Docs say: trustedAuthProxies default is trustedProxies (`packages/docs/docs/config/index.md:116`) / Code says: trustedAuthProxies default is [] (empty list) (`packages/sync-server/src/load-config.ts:172`)  
+  _Found by the Mapper, checked by its verifier, not by a person._
+- Docs say: ACTUAL_DATA_DIR default is /data if it exists, else / (`packages/docs/docs/config/index.md:25`) / Code says: ACTUAL_DATA_DIR default is projectRoot when NODE_ENV=test, else defaultDataDir (`packages/sync-server/src/load-config.ts:100`)  
   _Found by the Mapper, checked by its verifier, not by a person._
 - Docs say: Node >=22 (`AGENTS.md:556`) / Code says: Node >=22.18.0 (`package.json:130`)  
   _Found by the Mapper, checked by its verifier, not by a person._

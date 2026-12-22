@@ -20,7 +20,9 @@ const cells = (row: string): string[] => row.replace(/^\|/, "").replace(/\|$/, "
 
 function table(rows: readonly string[]): string {
   const [head = [], ...body] = rows.map(cells).filter((row) => !row.every((cell) => /^-+$/.test(cell)));
-  const line = (row: readonly string[], tag: "th" | "td"): string => `<tr>${row.map((cell) => `<${tag}>${inline(cell)}</${tag}>`).join("")}</tr>`;
+  // Each cell names its column, so a narrow screen can stack a row as a card
+  const line = (row: readonly string[], tag: "th" | "td"): string =>
+    `<tr>${row.map((cell, at) => `<${tag}${tag === "td" ? ` data-label="${esc(head[at] ?? "")}"` : ""}>${inline(cell)}</${tag}>`).join("")}</tr>`;
   return `<table><thead>${line(head, "th")}</thead><tbody>${body.map((row) => line(row, "td")).join("")}</tbody></table>`;
 }
 
@@ -73,16 +75,26 @@ h1 { font-size: 26px; line-height: 1.2; margin: 0 0 8px; border-bottom: 3px soli
 h2 { font-size: 19px; margin: 30px 0 6px; color: var(--form); border-bottom: 1px solid var(--rule); padding-bottom: 4px; }
 ul { padding-left: 22px; } li { margin: 4px 0; }
 code { background: #c9d7e873; padding: 0 3px; overflow-wrap: anywhere; font-family: inherit; }
-table { border-collapse: collapse; width: 100%; font-size: 14px; display: block; overflow-x: auto; }
-th, td { border: 1px solid var(--rule); padding: 4px 8px; text-align: left; vertical-align: top; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; table-layout: fixed; }
+th, td { border: 1px solid var(--rule); padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 th { background: var(--rule); }
+th:nth-child(1) { width: 22%; } th:nth-child(2) { width: 26%; } th:nth-child(3) { width: 22%; } th:nth-child(4) { width: 30%; }
+td code { font-size: 13px; }
 details { border: 1px solid var(--rule); border-left: 4px solid var(--kraft); margin: 8px 0; padding: 2px 12px; }
 summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 em { color: var(--pencil); font-size: 14px; }
 .back { max-width: 900px; margin: 16px auto 0; font-size: 14px; color: #d7e3dc; }
 .back a { color: inherit; }
 a:focus-visible, summary:focus-visible { outline: 3px solid #ffe45c; outline-offset: 2px; }
-@media (max-width: 640px) { .sheet { padding: 18px 16px 24px; } }
+@media (max-width: 640px) {
+  .sheet { padding: 18px 16px 24px; }
+  table, thead, tbody, tr, td { display: block; width: auto; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tr { border: 1px solid var(--rule); border-left: 4px solid var(--kraft); margin: 8px 0; }
+  td { border: 0; border-bottom: 1px dotted var(--rule); padding: 3px 8px; }
+  td:last-child { border-bottom: 0; }
+  td::before { content: attr(data-label) ": "; font-weight: 700; color: var(--form); }
+}
 `;
 
 const titleOf = (markdown: string): string => /^# (.+)$/m.exec(markdown)?.[1] ?? "Onboarding";

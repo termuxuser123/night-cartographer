@@ -22,8 +22,12 @@ const SCRIPT_KINDS: readonly (readonly [label: string, prefix: string])[] = [
   ["Lint", "lint"],
 ];
 
-/** Where the code side of a disagreement lives: these are the ones to read first. */
-const SENSITIVE = /auth|login|secur|secret|token|password|credential|cors|proxy|openid|oauth|crypt|session|https|ssl|tls|config/i;
+/** Auth and security: what a reader should check first. */
+const SECURITY = /auth|login|secur|secret|token|password|credential|cors|proxy|openid|oauth|crypt|session|https|ssl|tls/i;
+/** A setting's home: next in line. */
+const CONFIG = /config/i;
+/** A code value that is an empty list: a default that turns something off or open. */
+const EMPTY_LIST = /^\s*\[\s*\]|empty list/i;
 
 const isScript = (c: CheckedClaim): boolean => c.property === "script" && c.value !== "false";
 const isCode = (c: CheckedClaim): boolean => c.source !== "doc";
@@ -176,10 +180,18 @@ function surprises(rest: readonly RepoClaim[], multi: boolean): string[] {
   return [...blocks, ...(also.length === 0 ? [] : ["", "**Also checked** (all that is known about these files):", "", ...also])];
 }
 
-/** Docs-versus-code items, the ones whose code side is in a security, auth or config area first. */
+/**
+ * How soon to read a docs-versus-code item: 0 when its code side is about auth or security, or its code
+ * default is an empty list; 1 when it is in a config file; 2 for the rest.
+ */
+export function urgency({ b }: Pick<RepoContradiction, "b">): 0 | 1 | 2 {
+  if (SECURITY.test(`${b.file} ${b.subject}`) || (b.property === "default" && EMPTY_LIST.test(b.value))) return 0;
+  return CONFIG.test(b.file) ? 1 : 2;
+}
+
+/** Docs-versus-code items, most urgent first; within one level the Mapper's order is kept. */
 export function orderedContradictions(list: readonly RepoContradiction[]): RepoContradiction[] {
-  const sensitive = (c: RepoContradiction): boolean => SENSITIVE.test(`${c.b.file} ${c.b.subject}`);
-  return [...list.filter(sensitive), ...list.filter((c) => !sensitive(c))];
+  return [0, 1, 2].flatMap((level) => list.filter((c) => urgency(c) === level));
 }
 
 const FOUND_BY_MAPPER = "_Found by the Mapper, checked by its verifier, not by a person._";

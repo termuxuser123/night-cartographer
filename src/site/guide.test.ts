@@ -27,8 +27,12 @@ describe("guideBody", () => {
   it("writes the table with a header, without its rule row, and with an escaped pipe in a cell", () => {
     const html = guideBody("| Setting | Default |\n| --- | --- |\n| mode | a \\| b |\n| `port` | 5006 |\n\nafter");
     expect(html).toBe(
-      "<table><thead><tr><th>Setting</th><th>Default</th></tr></thead><tbody><tr><td>mode</td><td>a | b</td></tr><tr><td><code>port</code></td><td>5006</td></tr></tbody></table>\n<p>after</p>",
+      '<table><thead><tr><th>Setting</th><th>Default</th></tr></thead><tbody><tr><td data-label="Setting">mode</td><td data-label="Default">a | b</td></tr><tr><td data-label="Setting"><code>port</code></td><td data-label="Default">5006</td></tr></tbody></table>\n<p>after</p>',
     );
+  });
+
+  it("labels every cell with its column, and a missing header cell with nothing", () => {
+    expect(guideBody("| A |\n| - |\n| 1 | 2 |")).toContain('<td data-label="A">1</td><td data-label="">2</td>');
   });
 
   it("ends a list at a table and a table at a list", () => {
@@ -48,6 +52,14 @@ describe("guideBody", () => {
 });
 
 describe("guideHtml", () => {
+  it("keeps the table inside the sheet: fixed columns that wrap anywhere, and cards on a narrow screen", () => {
+    const html = guideHtml("# T\n");
+    expect(html).toContain("table-layout: fixed");
+    expect(html).toContain("overflow-wrap: anywhere");
+    expect(html).not.toContain("display: block; overflow-x");
+    expect(html).toContain("td::before { content: attr(data-label)");
+  });
+
   it("is a page on a paper sheet, titled by its heading, with links back and to the markdown", () => {
     const html = guideHtml("# Onboarding: <your> first hour\n\nHello.\n");
     expect(html.startsWith("<!doctype html>")).toBe(true);

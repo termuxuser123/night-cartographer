@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CheckedClaim } from "./claims.js";
 import { NO_CLAIMS, type ClaimFacts, type RepoClaim, type RepoContradiction } from "./facts.js";
-import { claimLine, disagreement, onboardingMarkdown, orderedContradictions } from "./onboarding.js";
+import { claimLine, disagreement, onboardingMarkdown, orderedContradictions, urgency } from "./onboarding.js";
 
 const claim = (over: Partial<RepoClaim>): RepoClaim => ({
   subject: "x",
@@ -170,6 +170,26 @@ describe("onboardingMarkdown", () => {
       expect(order([plain, secret, cors])).toEqual(["trustedAuthProxies", "cache", "yarn"]);
       expect(order([])).toEqual([]);
       expect(order([plain])).toEqual(["yarn"]);
+    });
+
+    it("puts auth items and empty-list defaults before other config items, whatever order they arrive in", () => {
+      const dataDir = pair({ subject: "ACTUAL_DATA_DIR", property: "default", value: "/data", file: "docs/config.md", line: 25 }, { subject: "ACTUAL_DATA_DIR", property: "default", value: "projectRoot", file: "src/load-config.ts", line: 100 });
+      const empty = pair({ subject: "allowed", property: "default", value: "all", file: "docs/config.md", line: 3 }, { subject: "allowed", property: "default", value: "[] (empty list)", file: "src/other.ts", line: 4 });
+      const node = pair({ subject: "node", property: "version", value: ">=22", line: 5 }, { subject: "node", property: "version", value: ">=22.18", file: "package.json", line: 6 });
+      const order = (list: RepoContradiction[]) => orderedContradictions(list).map((c) => c.subject);
+      expect(order([dataDir, secret])).toEqual(["trustedAuthProxies", "ACTUAL_DATA_DIR"]);
+      expect(order([secret, dataDir])).toEqual(["trustedAuthProxies", "ACTUAL_DATA_DIR"]);
+      expect(order([node, dataDir, empty])).toEqual(["allowed", "ACTUAL_DATA_DIR", "node"]);
+      expect(urgency(secret)).toBe(0);
+      expect(urgency(empty)).toBe(0);
+      expect(urgency(dataDir)).toBe(1);
+      expect(urgency(node)).toBe(2);
+    });
+
+    it("shows trustedAuthProxies before ACTUAL_DATA_DIR in the guide", () => {
+      const dataDir = pair({ subject: "ACTUAL_DATA_DIR", property: "default", value: "/data", line: 25 }, { subject: "ACTUAL_DATA_DIR", property: "default", value: "projectRoot", file: "src/load-config.ts", line: 100 });
+      const block = section(onboardingMarkdown(facts({ contradictions: [dataDir, secret] })), 3);
+      expect(block.indexOf("trustedAuthProxies")).toBeLessThan(block.indexOf("ACTUAL_DATA_DIR"));
     });
 
     it("words each as docs say X (cite) / code says Y (cite), marked as found by the Mapper and checked by its verifier", () => {
