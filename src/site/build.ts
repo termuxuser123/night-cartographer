@@ -2,12 +2,14 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileS
 import { join } from "node:path";
 import { parseFlags } from "../cli/flags.js";
 import { MORNING_REPORT_SCHEMA } from "../report/json.js";
+import { guideHtml } from "./guide.js";
 
 /** Writes the handover page's data into `site/`: scripts that set `window` values, so the page needs no fetch(). */
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const REPORT_COPY = "morning-report.md";
 const ONBOARDING_COPY = "onboarding.md";
+const ONBOARDING_PAGE = "onboarding.html";
 
 export interface SiteArgs {
   readonly runsDir: string;
@@ -52,13 +54,26 @@ function copyPlain(from: string, siteDir: string, name: string): string | null {
   return null;
 }
 
-/** Writes report-data.js, scene.js and the plain copies; returns the date shown. */
+/** The guide as a paper sheet next to the page, or no sheet when that night has no guide; returns the link to it. */
+function writeGuide(from: string, siteDir: string): string | null {
+  const to = join(siteDir, ONBOARDING_PAGE);
+  if (existsSync(from)) {
+    writeFileSync(to, guideHtml(readFileSync(from, "utf8")));
+    return ONBOARDING_PAGE;
+  }
+  rmSync(to, { force: true });
+  return null;
+}
+
+/** Writes report-data.js, scene.js, the plain copies and the guide's sheet; returns the date shown. */
 export function writeSiteData({ runsDir, siteDir, date = newestDate(runsDir) }: SiteArgs): string {
   const report = readReport(reportPath(runsDir, date, "json"));
   const links = {
     report: copyPlain(reportPath(runsDir, date, "md"), siteDir, REPORT_COPY),
     onboarding: copyPlain(join(runsDir, date, "onboarding.md"), siteDir, ONBOARDING_COPY),
   };
+  // The Onboarding link opens the sheet; the sheet links the markdown it was made from
+  links.onboarding = writeGuide(join(runsDir, date, "onboarding.md"), siteDir) ?? links.onboarding;
   writeFileSync(join(siteDir, "report-data.js"), `${assign("NIGHTSHIFT_REPORT", report)}${assign("NIGHTSHIFT_LINKS", links)}`);
   // The page animates parts of the scene, which it can't do inside an <img>.
   writeFileSync(join(siteDir, "scene.js"), assign("NIGHTSHIFT_SCENE", readFileSync(join(siteDir, "assets", "scene.svg"), "utf8")));

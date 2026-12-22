@@ -377,8 +377,6 @@
 	}
 	/** A line of code or doc, as it stands. */
 	const shown = (quote, value, max) => `"${excerpt(quote, value, max)}"`;
-	/** An order of precedence sits anywhere in its sentence, so that sentence is shown nearly whole. */
-	const ORDER_QUOTE = 160;
 	const subjectOf = (claim) => claim.source === "doc" ? "The docs" : "The code";
 	/** "The docs say X (file:line)." */
 	function statement(claim, says, at = cite(claim)) {
@@ -387,8 +385,8 @@
 	}
 	function contradictionText({ a, b }) {
 		if (opposite(statedPrecedence(a), statedPrecedence(b))) {
-			const second = b.source === "doc" ? `The docs also say ${shown(b.quote, b.value, ORDER_QUOTE)}` : `My reading of the code is "${flat(b.value)}"`;
-			return `${statement(a, shown(a.quote, a.value, ORDER_QUOTE))} ${second} (${cite(b)}). These are opposite orders of precedence, so one is wrong.`;
+			const second = b.source === "doc" ? `The docs also say ${shown(b.quote, b.value, 160)}` : `My reading of the code is "${flat(b.value)}"`;
+			return `${statement(a, shown(a.quote, a.value, 160))} ${second} (${cite(b)}). These are opposite orders of precedence, so one is wrong.`;
 		}
 		if (b.source === "code" && a.property === "version") {
 			const verb = nameIn(a.subject) === "package" ? "says" : "needs";

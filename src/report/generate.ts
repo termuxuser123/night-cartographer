@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describeModel, type ModelChoice } from "../config/nightshift.js";
 import { lastRunLogHash, readRunLog, verifyRunLogChain } from "../gatekeeper/run-log.js";
 import { runLogPath } from "../gatekeeper/sonar-fix.js";
-import { onboardingMarkdown } from "../map/facts.js";
+import { onboardingMarkdown } from "../map/onboarding.js";
 import { pidFilePath } from "../tirion/process-group.js";
 import { TIRION_DEFAULTS, buildTirionArgs, decideTirionOutcome } from "../tirion/result.js";
 import type { TirionRunner } from "../tirion/runner.js";

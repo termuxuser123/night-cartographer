@@ -666,8 +666,11 @@ describe("claims, contradictions and onboarding in morning report", () => {
     expect(r.json.facts.claims.contradictions).toHaveLength(1);
     expect(r.json.facts.claims.wrong).toHaveLength(1);
     const onboard = readFileSync(r.onboardingPath, "utf8");
-    expect(onboard).toContain("cart.total · unit: cents (`src/cart.ts:5`)");
-    expect(onboard).not.toContain("amounts are dollars");
-    expect(onboard).not.toContain("a.unit");
+    // the checked sections hold only what passed; a claim that failed is shown, labelled, in the last section
+    const [checked = "", notVerified = ""] = onboard.split("## 6. Not verified");
+    expect(checked).toContain("cart.total · unit: cents (`src/cart.ts:5`)");
+    expect(checked).not.toContain("amounts are dollars");
+    expect(checked).not.toContain("a.unit");
+    expect(notVerified).toContain("Not verified: ");
   });
 });
