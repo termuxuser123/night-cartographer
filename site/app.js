@@ -1,0 +1,1626 @@
+(function() {
+	// src/page/cola.ts
+	/** Rock, paper, scissors for a night cola. The cola does nothing. */
+	const HANDS = [
+		"Rock",
+		"Paper",
+		"Scissors"
+	];
+	const INVITE = "Rock, paper, scissors. Winner gets a free cola.";
+	const LINES = {
+		william: ["All hail the minimum wage gods.", "House always wins. The house is me."],
+		you: ["My wife's not going to be happy about this.", "Don't tell accounting."],
+		draw: ["We've both been up too long."]
+	};
+	const MOODS = {
+		william: "sip",
+		you: "sheepish",
+		draw: "neutral"
+	};
+	/** William nearly always throws rock. `random` is from 0 up to 1. */
+	function williamsHand(random) {
+		if (random < .8) return 0;
+		return random < .9 ? 1 : 2;
+	}
+	function outcomeOf(you, william) {
+		if (you === william) return "draw";
+		return (you - william + 3) % 3 === 1 ? "you" : "william";
+	}
+	/** One round; `round` counts from 0 and picks the line, so they take turns. */
+	function play(you, random, round) {
+		const william = williamsHand(random);
+		const outcome = outcomeOf(you, william);
+		const lines = LINES[outcome];
+		return {
+			outcome,
+			say: `${HANDS[william]}. ${lines[round % lines.length] ?? ""}`,
+			mood: MOODS[outcome]
+		};
+	}
+	// src/report/plain.ts
+	/** Plain words for what tools say: SonarQube messages, error texts and long reasons, each cut to one line. */
+	/**
+	* SonarQube messages said shorter. Matched on the whole message, not the rule: one rule can ask for
+	* opposite things. A message with no entry is shown as it is, cut to its first sentence.
+	*/
+	const PLAIN_MESSAGES = [
+		[/^Provide a compare function that depends on "String\.localeCompare".*$/, "Use localeCompare when sorting text"],
+		[/^Provide a compare function to avoid sorting elements alphabetically\.$/, "Give this sort a compare function, so it doesn't sort alphabetically"],
+		[/^Refactor this function to not always return the same value\.$/, "This function always returns the same value"],
+		[/^This framework implicitly discloses version information by default\..*$/, "The web framework reveals its version by default"],
+		[/^Remove this use of the output from "([^"]+)"; .*$/, "Don't use the result of `$1`, it returns nothing"],
+		[/^Consider using "forEach" instead of "map" .*$/, "Use forEach instead of map, because the result isn't used"],
+		[/^Do not pass function `([^`]+)` directly to `([^`]+)`\.$/, "Don't pass `$1` directly to `$2`"],
+		[/^Make sure not using "noopener" is safe here\.$/, "Check that opening this link without noopener is safe"],
+		[/^Promise-returning function provided to .* where a void return was expected\.$/, "An async function is used where its result is ignored"],
+		[/^Expected the Promise rejection reason to be an Error\.$/, "Reject promises with an Error object"],
+		[/^Avoid non-native interactive elements\..*$/, "Use a native HTML element for this control"],
+		[/^Add an initial value to this "reduce\(\)" call\.$/, "Give this reduce() call an initial value"],
+		[/^Do not use "([^"]+)" to declare a (\w+) - use another name\.$/, "Don't name a $2 $1, that name is built in"],
+		[/^Do not use an object literal as default for parameter `([^`]+)`\.$/, "Don't use an object literal as the default for `$1`"],
+		[/^Do not use an object literal as default\.$/, "Don't use an object literal as a default value"],
+		[/^Simplify this regular expression to reduce its runtime.*$/, "Simplify this regular expression, it can get very slow"],
+		[/^Prefer `([^`]+)` over `([^`]+)`\.$/, "Use `$1` instead of `$2`"],
+		[/^Make sure using a hardcoded IP address (\S+) is safe here\.$/, "Check that the hardcoded IP address $1 is safe"],
+		[/^Log Injection via unsanitized user input$/, "User input is written to the log unchecked"],
+		[/^Path Traversal via faulty LLM-supplied CLI arguments$/, "Command-line arguments could reach files they shouldn't"]
+	];
+	/** One line of at most `max` characters, cut at a word, with no HTML and no half-open code span. */
+	function shorten(text, max) {
+		const line = text.replace(/\s+/g, " ").trim();
+		let short = line;
+		if (line.length > max) {
+			const space = line.lastIndexOf(" ", max - 2);
+			const cut = line.slice(0, space > max / 2 ? space : max - 2).replace(/[\s,;:]+$/, "");
+			short = `${cut}…${cut.split("`").length % 2 === 0 ? "`" : ""}`;
+		}
+		return short.split("`").map((part, i) => i % 2 === 0 ? part.replaceAll("<", "&lt;") : part).join("`");
+	}
+	/** Up to the first full stop that is followed by a new sentence. */
+	function firstSentence(text) {
+		const line = text.replace(/\s+/g, " ").trim();
+		return /^.*?[.!?](?=\s+[A-Z0-9`"'(]|$)/.exec(line)?.[0] ?? line;
+	}
+	const MAX_ISSUE = 90;
+	/** What SonarQube said about this job's code, as one short line. */
+	function plainIssue(job) {
+		const { message } = job;
+		if (message === void 0) return `SonarQube issue ${job.rule ?? job.issueKey}`;
+		const known = PLAIN_MESSAGES.find(([pattern]) => pattern.test(message));
+		return shorten(known === void 0 ? firstSentence(message).replace(/\.$/, "") : message.replace(known[0], known[1]), MAX_ISSUE);
+	}
+	/** The path from its package on: `sync-server/src/migrations.ts:26`. */
+	const packagePath = (file) => file.replace(/^packages\//, "");
+	// src/sonar/strings.ts
+	/** `s` without trailing `/` characters. */
+	function trimTrailingSlashes(s) {
+		let end = s.length;
+		while (end > 0 && s[end - 1] === "/") end--;
+		return s.slice(0, end);
+	}
+	/** `s` without leading `/` characters. */
+	function trimLeadingSlashes(s) {
+		let start = 0;
+		while (start < s.length && s[start] === "/") start++;
+		return s.slice(start);
+	}
+	/** `s` with each Markdown link `[text](address)` cut down to its text. */
+	function dropLinkTargets(s) {
+		let out = "";
+		let from = 0;
+		for (let at = s.indexOf("]("); at >= 0; at = s.indexOf("](", from)) {
+			const text = s.slice(from, at);
+			const open = text.lastIndexOf("[");
+			if (open < 0) {
+				out += s.slice(from, at + 2);
+				from = at + 2;
+				continue;
+			}
+			const close = s.indexOf(")", at + 2);
+			if (close < 0) break;
+			out += text.slice(0, open) + text.slice(open + 1);
+			from = close + 1;
+		}
+		return out + s.slice(from);
+	}
+	// src/map/crosscheck.ts
+	const norm = (text) => text.toLowerCase().replace(/\s+/g, " ").trim();
+	/** `expects.unit` on a symbol is compared with its `unit`. */
+	const claimKey = (claim) => `${norm(claim.subject)}|${norm(claim.property).replace(/^expects\./, "")}`;
+	/** One claim as stated on one line: the same side in a later map has the same key. */
+	const sideKey = (claim) => `${claimKey(claim)}|${claim.file}:${claim.line}=${norm(claim.value)}`;
+	// src/map/precedence.ts
+	const SOURCES = [
+		{
+			name: "the config file",
+			words: [
+				" config.json",
+				" config file",
+				" configuration file"
+			]
+		},
+		{
+			name: "environment variables",
+			words: [
+				" environment variable",
+				" environmental variable",
+				" env var",
+				" env "
+			]
+		},
+		{
+			name: "the defaults",
+			words: [" default"]
+		},
+		{
+			name: "command-line options",
+			words: [
+				" command line",
+				" command-line",
+				" cli flag",
+				" cli option",
+				" cli argument"
+			]
+		}
+	];
+	/** The one source a side of a statement names; undefined when it names none or several. */
+	function sourceIn(side) {
+		const text = ` ${side} `;
+		const named = SOURCES.filter((source) => source.words.some((word) => text.includes(word))).map((source) => source.name);
+		const found = text.includes("_file") ? [...named.filter((name) => name !== "environment variables"), "_FILE variables"] : named;
+		return found.length === 1 ? found[0] : void 0;
+	}
+	const LOSES = [
+		"is overridden by",
+		"are overridden by",
+		"be overridden by",
+		"gets overridden by",
+		"get overridden by"
+	];
+	const WINS = [
+		"overrides",
+		"override",
+		"takes precedence over",
+		"take precedence over",
+		"takes priority over",
+		"take priority over",
+		"has precedence over",
+		"have precedence over",
+		"wins over",
+		"win over",
+		"beats",
+		">"
+	];
+	const PHRASES = [...LOSES.map((phrase) => ({
+		phrase,
+		reversed: true
+	})), ...WINS.map((phrase) => ({
+		phrase,
+		reversed: false
+	}))];
+	const negated = (before) => before.split(" ").slice(-2).some((word) => word === "not" || word === "never" || word === "cannot" || word.endsWith("n't"));
+	function inSentence(sentence) {
+		const words = sentence.toLowerCase().split(/\s+/).join(" ");
+		const text = ` ${[..."`*\"()"].reduce((t, mark) => t.replaceAll(mark, ""), words)} `;
+		if (text.includes(" except ") || text.includes(" unless ")) return void 0;
+		for (const { phrase, reversed } of PHRASES) {
+			const at = text.indexOf(` ${phrase} `);
+			if (at < 0) continue;
+			const before = text.slice(0, at).trim();
+			if (negated(before)) return void 0;
+			const first = sourceIn(before);
+			const second = sourceIn(text.slice(at + phrase.length + 2).split(",")[0] ?? "");
+			if (first === void 0 || second === void 0 || first === second) return void 0;
+			return reversed ? {
+				winner: second,
+				loser: first
+			} : {
+				winner: first,
+				loser: second
+			};
+		}
+	}
+	/** The order a text states between two sources; undefined when it states none plainly. */
+	function parsePrecedence(text) {
+		for (const sentence of text.split(/[.;!?]\s/)) {
+			const found = inSentence(sentence);
+			if (found !== void 0) return found;
+		}
+	}
+	/** The order a claim states: in its value, else in the claim read as a sentence, else in its quote. */
+	function statedPrecedence({ subject, property, value, quote }) {
+		return parsePrecedence(value) ?? parsePrecedence(`${subject} ${property} ${value}`) ?? parsePrecedence(quote);
+	}
+	const opposite = (a, b) => a !== void 0 && b !== void 0 && a.winner === b.loser && a.loser === b.winner;
+	// src/map/facts.ts
+	const flat = (text, max = 120) => {
+		const line = text.replace(/\s+/g, " ").trim();
+		return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+	};
+	const cite = (claim) => `\`${claim.file}:${claim.line}\``;
+	/** A quote cut to what is needed: no link addresses, and at most `max` characters around `value`. */
+	function excerpt(quote, value, max = 60) {
+		const line = dropLinkTargets(quote).replace(/\s+/g, " ").trim();
+		if (line.length <= max) return line;
+		const at = Math.max(0, line.toLowerCase().indexOf(value.toLowerCase()));
+		const from = Math.max(0, Math.min(at - Math.floor(Math.max(0, max - value.length) / 2), line.length - max));
+		return `${from > 0 ? "…" : ""}${line.slice(from, from + max).trim()}${from + max < line.length ? "…" : ""}`;
+	}
+	/** A subject as a person says it: without the `.#` or `@scope/pkg#` it is filed under. */
+	function nameIn(subject) {
+		const at = subject.lastIndexOf("#");
+		const prefix = subject.slice(0, Math.max(0, at));
+		const filed = at > 0 && !prefix.includes(" ") && !" ".includes(subject[at + 1] ?? " ");
+		return flat(filed ? subject.slice(at + 1) : subject);
+	}
+	const RUNTIMES = {
+		node: "Node",
+		yarn: "Yarn",
+		package: "version"
+	};
+	const versionOf = (claim) => `${RUNTIMES[nameIn(claim.subject)] ?? nameIn(claim.subject)} ${flat(claim.value)}`;
+	/** A claim as a phrase: "port default is 5006". A precedence value is already a sentence. */
+	function phrase(claim) {
+		const { subject, property, value } = claim;
+		if (property === "precedence") return flat(value);
+		if (property === "version") return versionOf(claim);
+		if (property.startsWith("expects.")) return `${nameIn(subject)} ${flat(property.slice(8))} to be ${flat(value)}`;
+		return `${nameIn(subject)} ${flat(property)} is ${flat(value)}`;
+	}
+	/** A line of code or doc, as it stands. */
+	const shown = (quote, value, max) => `"${excerpt(quote, value, max)}"`;
+	/** An order of precedence sits anywhere in its sentence, so that sentence is shown nearly whole. */
+	const ORDER_QUOTE = 160;
+	const subjectOf = (claim) => claim.source === "doc" ? "The docs" : "The code";
+	/** "The docs say X (file:line)." */
+	function statement(claim, says, at = cite(claim)) {
+		const verb = claim.property.startsWith("expects.") ? "expect" : "say";
+		return `${subjectOf(claim)} ${verb}${claim.source === "doc" ? "" : "s"} ${says} (${at}).`;
+	}
+	function contradictionText({ a, b }) {
+		if (opposite(statedPrecedence(a), statedPrecedence(b))) {
+			const second = b.source === "doc" ? `The docs also say ${shown(b.quote, b.value, ORDER_QUOTE)}` : `My reading of the code is "${flat(b.value)}"`;
+			return `${statement(a, shown(a.quote, a.value, ORDER_QUOTE))} ${second} (${cite(b)}). These are opposite orders of precedence, so one is wrong.`;
+		}
+		if (b.source === "code" && a.property === "version") {
+			const verb = nameIn(a.subject) === "package" ? "says" : "needs";
+			return `${statement(a, versionOf(a))} The code ${verb} ${flat(b.value)} (${cite(b)}).`;
+		}
+		return `${statement(a, phrase(a))} ${a.source === "doc" ? "The code" : "Elsewhere the code"} does ${shown(b.quote, b.value)} (${cite(b)}).`;
+	}
+	/** What is wrong with a refuted doc claim that has no verified claim to set against it. */
+	function whatIsWrong(claim) {
+		const { subject, property, value, evidence } = claim;
+		const where = `\`${evidence ?? "package.json"}\``;
+		if (property === "exists") {
+			const path = `\`${flat(trimLeadingSlashes(trimTrailingSlashes(subject)))}\``;
+			if (value === "false") return `${statement(claim, `${path} does not exist`)} The code has it.`;
+			const instead = evidence === void 0 ? "" : `; it has \`${evidence}\` instead`;
+			return `${statement(claim, `${path} exists`)} The code has no such file${instead}.`;
+		}
+		if (property === "script") {
+			const script = `\`${nameIn(subject)}\``;
+			if (value === "false") return `${statement(claim, `there is no script ${script}`)} The code has it (${where}).`;
+			return `${statement(claim, `there is a script ${script}`)} The code has no such script (${where}).`;
+		}
+		const said = statement(claim, phrase(claim));
+		if (property === "version" || evidence === void 0) return `${said} The code disagrees: ${flat(claim.reason)}.`;
+		return claim.evidenceQuote === void 0 ? `${said} The code does otherwise (${where}).` : `${said} The code does ${shown(claim.evidenceQuote, value)} (${where}).`;
+	}
+	const linkText = ({ file, line, path, found }) => `The docs link to \`${path}\` (\`${file}:${line}\`). The code has no such file${found === void 0 ? "" : `; it has \`${found}\` instead`}.`;
+	/** What is left for a human about the claims: every refuted doc claim once, dead links, then other conflicts. */
+	function claimDecisionItems({ contradictions, refutedDocs, brokenLinks }) {
+		const refuted = contradictions.filter((c) => c.a.refuted);
+		const paired = new Set(refuted.map((c) => `${c.repo}\n${sideKey(c.a)}`));
+		const byAgent = (text) => ({
+			text,
+			aiWritten: true
+		});
+		return [
+			...refuted.map(contradictionText).map(byAgent),
+			...refutedDocs.filter((c) => !paired.has(`${c.repo}\n${sideKey(c)}`)).map(whatIsWrong).map(byAgent),
+			...brokenLinks.map((link) => ({
+				text: linkText(link),
+				aiWritten: false
+			})),
+			...contradictions.filter((c) => !c.a.refuted).map(contradictionText).map(byAgent)
+		];
+	}
+	// src/report/facts.ts
+	/**
+	* What an error has in common with its repeats: no step prefix, no retry advice after `·`, no durations.
+	* Other numbers stay, because an exit code tells two failures apart.
+	*/
+	function failureCause(error) {
+		const [head = ""] = error.replace(/^(?:fix|test|pr|gate)-\d+: /, "").split(" · ");
+		return head.replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|min)\b/g, "…").replace(/\s+/g, " ").trim();
+	}
+	// src/report/text.ts
+	function formatClock(ms, timeZone) {
+		return new Intl.DateTimeFormat("en-GB", {
+			timeZone,
+			hour: "2-digit",
+			minute: "2-digit",
+			hourCycle: "h23"
+		}).format(ms);
+	}
+	function formatDay(ms, timeZone) {
+		return new Intl.DateTimeFormat("en-CA", {
+			timeZone,
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit"
+		}).format(ms);
+	}
+	function formatDuration(ms) {
+		const minutes = Math.round(ms / 6e4);
+		if (minutes < 1) return "under a minute";
+		if (minutes < 60) return `${minutes} min`;
+		return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+	}
+	/** `10:50–12:00`, or one time when both ends show the same minute. */
+	function formatSpan(from, to, timeZone) {
+		const [a, b] = [formatClock(from, timeZone), formatClock(to, timeZone)];
+		return a === b ? a : `${a}–${b}`;
+	}
+	const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+	function numberRanges(numbers) {
+		const ranges = [];
+		for (const n of [...new Set(numbers)].sort((a, b) => a - b)) {
+			const last = ranges.at(-1);
+			if (last !== void 0 && n === last[1] + 1) last[1] = n;
+			else ranges.push([n, n]);
+		}
+		return ranges.map(([a, b]) => a === b ? `#${a}` : `#${a}–#${b}`).join(", ");
+	}
+	/** The PRs as ranges: `#36–#50`; with the repo name when there are several repos. */
+	function prSpan(jobs) {
+		const repos = [...new Set(jobs.map((j) => j.repo))];
+		return repos.map((repo) => {
+			const ranges = numberRanges(jobs.filter((j) => j.repo === repo).flatMap((j) => j.prNumber === void 0 ? [] : [j.prNumber]));
+			return repos.length === 1 ? ranges : `${repo} ${ranges}`;
+		}).join(", ");
+	}
+	// src/page/html.ts
+	/** Small HTML builders. Everything that comes from the report goes through `esc` or `inline`. */
+	const ENTITIES = {
+		"&": "&amp;",
+		"<": "&lt;",
+		">": "&gt;",
+		"\"": "&quot;",
+		"'": "&#39;"
+	};
+	const esc = (text) => text.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
+	/** Escaped text with its `code` spans as <code>. */
+	const inline = (text) => text.split("`").map((part, i, all) => i % 2 === 1 && i < all.length - 1 ? `<code>${esc(part)}</code>` : esc(part)).join("");
+	/** The report's plain words are written for Markdown, where `<` is already an entity. */
+	const fromMarkdown = (text) => text.replaceAll("&lt;", "<");
+	/** A link out of the page, or just its label when the address is not a web address. */
+	function link(label, url, className = "") {
+		if (!/^https?:\/\//.test(url)) return esc(label);
+		return `<a class="${esc(className)}" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+	}
+	/** 5x7 pixel letters: one byte per column, the lowest bit is the top row. */
+	const GLYPHS = {
+		" ": "0000000000",
+		"!": "00005F0000",
+		"%": "2313086462",
+		"'": "0008070300",
+		",": "0080703000",
+		"-": "0808080808",
+		".": "0000606000",
+		"/": "2010080402",
+		":": "0000140000",
+		"?": "0201590906",
+		"#": "147F147F14",
+		"✓": "1020100804",
+		0: "3E5149453E",
+		1: "00427F4000",
+		2: "7249494946",
+		3: "2141494D33",
+		4: "1814127F10",
+		5: "2745454539",
+		6: "3C4A494931",
+		7: "4121110907",
+		8: "3649494936",
+		9: "464949291E",
+		A: "7C1211127C",
+		B: "7F49494936",
+		C: "3E41414122",
+		D: "7F4141413E",
+		E: "7F49494941",
+		F: "7F09090901",
+		G: "3E41415173",
+		H: "7F0808087F",
+		I: "00417F4100",
+		J: "2040413F01",
+		K: "7F08142241",
+		L: "7F40404040",
+		M: "7F021C027F",
+		N: "7F0408107F",
+		O: "3E4141413E",
+		P: "7F09090906",
+		Q: "3E4151215E",
+		R: "7F09192946",
+		S: "2649494932",
+		T: "03017F0103",
+		U: "3F4040403F",
+		V: "1F2040201F",
+		W: "3F4038403F",
+		X: "6314081463",
+		Y: "0304780403",
+		Z: "6159494D43"
+	};
+	function glyphPath(char, at) {
+		const columns = GLYPHS[char] ?? GLYPHS["?"] ?? "";
+		let path = "";
+		for (let column = 0; column < 5; column++) {
+			const bits = Number.parseInt(columns.slice(column * 2, column * 2 + 2), 16);
+			for (let row = 0; row < 7; row++) if (bits >> row & 1) path += `M${at * 6 + column} ${row}h1v1h-1z`;
+		}
+		return path;
+	}
+	/** Text in pixel letters, `scale` CSS pixels to a dot, read out as normal text. */
+	function pixelText(text, scale, className = "") {
+		const letters = [...text.toUpperCase()];
+		const width = Math.max(1, letters.length * 6 - 1);
+		return `<svg class="px ${esc(className)}" role="img" aria-label="${esc(text)}" width="${width * scale}" height="${7 * scale}" viewBox="0 0 ${width} 7" shape-rendering="crispEdges"><path fill="currentColor" d="${letters.map(glyphPath).join("")}"/></svg>`;
+	}
+	// src/report/risk.ts
+	/**
+	* How careful a review should be, judged only by the path of the file the issue is in. The first rule
+	* that matches wins, so the order is also the order to look in.
+	*/
+	const PATH_RULES = [
+		{
+			why: "database migrations",
+			path: /migrat/i
+		},
+		{
+			why: "database",
+			path: /(^|\/)(db|database|aql)(\/|\.)/i
+		},
+		{
+			why: "sign-in and keys",
+			path: /(^|[/-])(auth|login|session|openid|api-keys?)([/.-]|$)/i
+		},
+		{
+			why: "bank import",
+			path: /enablebanking|gocardless|akahu|simplefin|(^|\/)(banks?|import)(\/|\.)/i
+		},
+		{
+			why: "sync",
+			path: /(^|\/)(app-)?sync(\/|\.)/i
+		},
+		{
+			why: "dependencies",
+			path: /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i
+		},
+		{
+			why: "CI",
+			path: /(^|\/)\.github\//
+		},
+		{
+			why: "public API",
+			path: /(^|\/)api(\/|\.)/i
+		}
+	];
+	const filePath = (job) => job.file?.replace(/:\d+$/, "");
+	function ruleIndex(job) {
+		const path = filePath(job);
+		const index = path === void 0 ? -1 : PATH_RULES.findIndex((rule) => rule.path.test(path));
+		return index < 0 ? PATH_RULES.length : index;
+	}
+	/** Why the file is high risk, or undefined when no path rule matches. */
+	const highRisk = (job) => PATH_RULES[ruleIndex(job)]?.why;
+	/** Riskiest first; jobs under the same rule keep their order. */
+	const byRisk = (jobs) => [...jobs].sort((a, b) => ruleIndex(a) - ruleIndex(b));
+	/** The other jobs whose issue is in the same file: their PRs may conflict. */
+	function sameFile(job, jobs) {
+		const path = filePath(job);
+		return path === void 0 ? [] : jobs.filter((j) => j.jobId !== job.jobId && j.repo === job.repo && filePath(j) === path);
+	}
+	// src/report/human-actions.ts
+	/** The PR numbers a text names: `#36-#53`, `#36–53` or `#7`. */
+	function prNumbersIn(text) {
+		const found = /* @__PURE__ */ new Set();
+		for (const match of text.matchAll(/#(\d+)(?:\s?[-–]\s?#?(\d+))?/g)) {
+			const from = Number(match[1]);
+			const to = Number(match[2] ?? match[1]);
+			for (let n = from; n <= Math.min(to, from + 999); n++) found.add(n);
+		}
+		return found;
+	}
+	// src/report/summary.ts
+	const isGreen = (job) => job.result === "passed" && job.prNumber !== void 0;
+	const isUnchecked = (job) => (job.result === "gate timeout" || job.result === "gate never answered") && job.prNumber !== void 0;
+	// src/page/report.ts
+	/** The same value without its `null` properties: the JSON writes null where the report code has undefined. */
+	function dropNulls(value) {
+		if (Array.isArray(value)) return value.map(dropNulls);
+		if (typeof value !== "object" || value === null) return value;
+		return Object.fromEntries(Object.entries(value).flatMap(([key, v]) => v === null ? [] : [[key, dropNulls(v)]]));
+	}
+	const toJob = (job) => dropNulls(job);
+	const jobsOf = (report) => report.facts.fixJobs.map(toJob);
+	/** The claims with the refuted doc claims picked out again: the JSON keeps those among the unverified ones. */
+	function claimsOf(report) {
+		const claims = dropNulls(report.facts.claims);
+		const repo = report.facts.fixJobs[0]?.repo ?? "";
+		const repoOf = (file, line) => claims.contradictions.find((c) => c.a.file === file && c.a.line === line)?.repo ?? repo;
+		const refutedDocs = claims.unverified.filter((c) => c.source === "doc" && c.refuted).map((c) => ({
+			...c,
+			repo: repoOf(c.file, c.line)
+		}));
+		return {
+			...claims,
+			refutedDocs,
+			onboarding: []
+		};
+	}
+	// src/page/sections.ts
+	const AI_BADGE = {
+		text: "AI-written",
+		tone: "ai"
+	};
+	const issueOf = (job) => fromMarkdown(plainIssue(job));
+	const whereOf = (job) => job.file === void 0 ? {} : { where: packagePath(job.file) };
+	const linkOf = (job) => job.prNumber === void 0 || job.prUrl === void 0 ? {} : { link: {
+		label: `PR #${job.prNumber}`,
+		url: job.prUrl
+	} };
+	const openPrs = (jobs) => jobs.filter((j) => isGreen(j) || isUnchecked(j));
+	/** The PRs whose gate went green only after a human stepped in. */
+	const helpedPrs = (report) => new Set((report.humanActions?.actions ?? []).flatMap((a) => a.greenAfter));
+	function riskBadges(job, open) {
+		const risk = highRisk(job);
+		const same = sameFile(job, open);
+		return [...risk === void 0 ? [] : [{
+			text: `high risk: ${risk}`,
+			tone: "risk"
+		}], ...same.length === 0 ? [] : [{
+			text: `may conflict: ${prSpan(same)}`,
+			tone: "conflict"
+		}]];
+	}
+	function gateText(job, tz) {
+		if (job.gates.length === 0) return "no gate result in the log";
+		return job.gates.map((g) => {
+			const issues = g.newIssues === void 0 ? "" : `, ${plural(g.newIssues, "new issue")}`;
+			const failing = g.failing.length === 0 ? "" : ` (${g.failing.join("; ")})`;
+			return `round ${g.round} at ${formatClock(g.at, tz)}: ${g.status === "TIMEOUT" ? "no answer in time" : g.status}${issues}${failing}`;
+		}).join(", then ");
+	}
+	function prFacts(job, report, open) {
+		const same = sameFile(job, open);
+		const risk = highRisk(job);
+		return [
+			["SonarQube said", job.message ?? job.rule ?? job.issueKey],
+			...job.file === void 0 ? [] : [["Where", `\`${job.file}\``]],
+			...job.rule === void 0 ? [] : [["Rule", job.rule]],
+			["Quality gate", gateText(job, report.timeZone)],
+			...risk === void 0 ? [] : [["Why high risk", `by its path only: ${risk}`]],
+			...same.length === 0 ? [] : [["Conflict", `${prSpan(same)} fixes an issue in the same file`]],
+			["Written by", "AI wrote the code in this PR. I never merge."]
+		];
+	}
+	function readyRow(job, report, open) {
+		const helped = job.prNumber !== void 0 && helpedPrs(report).has(job.prNumber);
+		return {
+			stamp: isUnchecked(job) ? "CHECK BY HAND" : "READY TO REVIEW",
+			title: issueOf(job),
+			...whereOf(job),
+			...linkOf(job),
+			badges: [...riskBadges(job, open), ...helped ? [{
+				text: "green after a human stepped in",
+				tone: "note"
+			}] : []],
+			facts: prFacts(job, report, open)
+		};
+	}
+	/** The row to read before any other, or undefined when there is no open PR. */
+	function lookFirstRow(report) {
+		const jobs = jobsOf(report);
+		const { lookFirst } = report.summary;
+		const job = lookFirst === null ? void 0 : jobs.find((j) => j.prNumber !== void 0 && j.prNumber === lookFirst.prNumber && j.prUrl === (lookFirst.prUrl ?? void 0));
+		return job === void 0 ? void 0 : readyRow(job, report, openPrs(jobs));
+	}
+	/** "#53 and #68 …" for each set of high-risk open PRs that touch one file. */
+	function riskyConflicts(report) {
+		const open = openPrs(jobsOf(report));
+		const seen = /* @__PURE__ */ new Set();
+		return byRisk(open).flatMap((job) => {
+			const same = sameFile(job, open);
+			if (seen.has(job.jobId) || same.length === 0 || highRisk(job) === void 0) return [];
+			for (const j of [job, ...same]) seen.add(j.jobId);
+			return [`${prSpan([job, ...same]).replace(/, (?=#\d+$)/, " and ")} fix issues in the same file (\`${packagePath(filePath(job) ?? "")}\`), so they may conflict.`];
+		});
+	}
+	function readySection(report) {
+		const jobs = jobsOf(report);
+		const open = openPrs(jobs);
+		const green = byRisk(jobs.filter(isGreen));
+		const { greenUnaided, greenAfterHuman } = report.summary.counts;
+		const split = greenAfterHuman === 0 ? "" : ` ${greenUnaided} got there without help, ${greenAfterHuman} after a human stepped in.`;
+		const high = green.filter((j) => highRisk(j) !== void 0);
+		const rest = green.filter((j) => highRisk(j) === void 0);
+		const row = (job) => readyRow(job, report, open);
+		const fold = high.length > 0 && rest.length > 1;
+		return {
+			id: "ready",
+			tab: "Ready",
+			heading: "Ready to review",
+			count: green.length,
+			intro: `Their quality gate was green.${split} Riskiest first, judged by file path. I never merge.`,
+			rows: (fold ? high : green).map(row),
+			...fold ? { more: {
+				label: `${rest.length} more PRs, none in a high-risk path`,
+				rows: rest.map(row)
+			} } : {}
+		};
+	}
+	const asItem = (job, open) => ({
+		title: issueOf(job),
+		...whereOf(job),
+		...linkOf(job),
+		badges: riskBadges(job, open)
+	});
+	function byHandSection(report) {
+		const jobs = jobsOf(report);
+		const open = openPrs(jobs);
+		const unchecked = byRisk(jobs.filter(isUnchecked));
+		const high = unchecked.filter((j) => highRisk(j) !== void 0).length;
+		const [only] = unchecked;
+		const one = only === void 0 || unchecked.length > 1 ? void 0 : readyRow(only, report, open);
+		const all = {
+			stamp: "CHECK BY HAND",
+			title: `${unchecked.length} PRs got no SonarQube verdict during the night: ${prSpan(unchecked)}`,
+			badges: high === 0 ? [] : [{
+				text: `${high} high risk`,
+				tone: "risk"
+			}],
+			facts: [["What that means", "They are open, but nothing had checked them when the shift ended."]],
+			items: unchecked.map((job) => asItem(job, open))
+		};
+		return {
+			id: "by-hand",
+			tab: "By hand",
+			heading: "Check by hand",
+			count: unchecked.length,
+			rows: unchecked.length === 0 ? [] : [one ?? all]
+		};
+	}
+	/** The jobs an incident stopped, matched by the cause of their error. */
+	function jobsHitBy(incident, jobs) {
+		const { kind, rawError } = incident;
+		if (kind === "budget") return jobs.filter((j) => j.notFinished !== void 0 || j.waiting !== void 0);
+		if (kind === "gate timeout") return jobs.filter(isUnchecked);
+		if (kind !== "failure" || rawError === null) return [];
+		return jobs.filter((j) => j.error !== void 0 && failureCause(j.error) === failureCause(rawError));
+	}
+	function incidentStamp({ kind, lostRuns }) {
+		if (kind === "gate timeout") return { stamp: "CHECK BY HAND" };
+		return kind === "failure" && lostRuns >= 3 ? { stamp: "LOST TO OUTAGE" } : {};
+	}
+	function incidentRow(incident, report) {
+		const { start, end, title, text, budgetPercent, rawError, count } = incident;
+		const jobs = jobsOf(report);
+		return {
+			...incidentStamp(incident),
+			...start === null ? {} : { time: formatSpan(start, end ?? start, report.timeZone) },
+			title,
+			badges: budgetPercent === null ? [] : [{
+				text: `${budgetPercent}% of the run budget`,
+				tone: "risk"
+			}],
+			facts: [["What happened", text], ["How often", plural(count, "time")]],
+			...rawError === null ? {} : { raw: rawError },
+			items: byRisk(jobsHitBy(incident, jobs)).map((job) => asItem(job, openPrs(jobs)))
+		};
+	}
+	/** The part before the first colon, when there is one: the rest of the sentence is in the detail. */
+	function headline(text) {
+		const first = firstSentence(text);
+		const colon = first.indexOf(": ");
+		return (colon < 0 ? first : first.slice(0, colon)).replaceAll("**", "").replace(/\.$/, "");
+	}
+	const mistakeRow = ({ text, aiWritten }) => ({
+		title: headline(text),
+		badges: aiWritten ? [AI_BADGE] : [],
+		facts: [["In full", text.replaceAll("**", "")]]
+	});
+	function humanRows(report) {
+		const { humanActions, timeZone } = report;
+		const when = (iso) => `${formatDay(Date.parse(iso), timeZone)} ${formatClock(Date.parse(iso), timeZone)}`;
+		return (humanActions?.actions ?? []).map((a) => ({
+			stamp: "A HUMAN DID THIS",
+			time: formatClock(Date.parse(a.at), timeZone),
+			title: a.what,
+			badges: a.recordedAfterTheFact ? [{
+				text: "recorded after the fact",
+				tone: "note"
+			}] : [],
+			facts: [
+				["Who", a.who],
+				["What", a.what],
+				["Affects", a.affects],
+				...a.greenAfter.length === 0 ? [] : [["Green after this", a.greenAfter.map((n) => `#${n}`).join(", ")]],
+				["Evidence", a.evidence],
+				["Recorded", when(a.recorded_at)],
+				...a.confirmed_by === void 0 ? [] : [["Confirmed by", a.confirmed_by]],
+				["Proof", `human-actions.jsonl, sha256 \`${humanActions?.sha256 ?? ""}\``]
+			]
+		}));
+	}
+	function decisionItem(job) {
+		const { decision } = job;
+		return {
+			title: issueOf(job),
+			...whereOf(job),
+			...linkOf(job),
+			badges: [],
+			...decision === void 0 ? {} : { ai: {
+				reason: decision.reason,
+				options: decision.options
+			} }
+		};
+	}
+	/** One row per question; questions about the same rule in the same file share a row. */
+	function decisionRows(jobs) {
+		return [...Map.groupBy(jobs, (j) => [
+			j.repo,
+			j.rule ?? j.issueKey,
+			filePath(j) ?? j.jobId
+		].join("\n")).values()].map((group) => {
+			const items = group.map(decisionItem);
+			const [first] = items;
+			const same = items.length < 2 ? [] : [{
+				text: `${items.length} alike in this file`,
+				tone: "note"
+			}];
+			return {
+				stamp: "YOUR CALL",
+				title: first?.title ?? "",
+				...first?.where === void 0 ? {} : { where: first.where },
+				badges: same,
+				facts: [],
+				items
+			};
+		});
+	}
+	function docsRows(report) {
+		return claimDecisionItems(claimsOf(report)).map(({ text, aiWritten }) => ({
+			title: text.replace(/ \(`[^`]+`\)/g, "").replace(/\.$/, ""),
+			badges: aiWritten ? [AI_BADGE] : [],
+			facts: [["In full", text]]
+		}));
+	}
+	const section = (id, tab, heading, rows, intro, count = rows.length) => ({
+		id,
+		tab,
+		heading,
+		rows,
+		count,
+		...intro === void 0 ? {} : { intro }
+	});
+	/** Every section that has something to show, in reading order. */
+	function sectionsOf(report) {
+		const { incidents, mistakes, counts } = report.summary;
+		const decisions = jobsOf(report).filter((j) => j.decision !== void 0);
+		return [
+			readySection(report),
+			byHandSection(report),
+			section("around", "Went wrong", "What went wrong around me", incidents.map((i) => incidentRow(i, report))),
+			section("mistakes", "My mistakes", "What I got wrong", mistakes.map(mistakeRow)),
+			section("human", "A human", "What a human did", humanRows(report), "People write this list, never me. It changes none of my counts."),
+			section("your-call", "Your call", "Your call", decisionRows(decisions), "I changed nothing for these. My reasons are inside.", counts.yourCall),
+			section("docs", "Docs vs code", "Docs vs code", docsRows(report), `From ${plural(report.facts.claims.checked, "checked claim")}. I open no PR for these.`)
+		].filter((s) => s.count > 0);
+	}
+	// src/page/tour.ts
+	const isBadNight = (report) => /bad|rough/i.test(report.summary.verdict);
+	/** The face for the whole night, and how deep the eyebags are (1 to 3). */
+	function moodOf(report) {
+		if (isBadNight(report)) return {
+			mood: "frazzled",
+			eyebags: 3
+		};
+		return /clean/i.test(report.summary.verdict) ? {
+			mood: "sip",
+			eyebags: 1
+		} : {
+			mood: "neutral",
+			eyebags: 2
+		};
+	}
+	function joinWords(parts) {
+		if (parts.length < 3) return parts.join(" and ");
+		return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1) ?? ""}`;
+	}
+	const repeatedFailures = (report) => report.summary.incidents.filter((i) => i.kind === "failure" && i.lostRuns >= 3);
+	/** "37 PRs to review, 5 calls for you, and 38 runs lost to one error", without the zeros. */
+	function tally(report) {
+		const { prs, yourCall, lostRuns } = report.summary.counts;
+		const [failure, ...others] = repeatedFailures(report);
+		const oneError = others.length === 0 && failure?.lostRuns === lostRuns ? " to one error" : "";
+		return joinWords([
+			...prs === 0 ? [] : [`${plural(prs, "PR")} to review`],
+			...yourCall === 0 ? [] : [`${plural(yourCall, "call")} for you`],
+			...lostRuns === 0 ? [] : [`${plural(lostRuns, "run")} lost${oneError}`]
+		]);
+	}
+	function openingLine(report) {
+		const { verdict, reason } = report.summary;
+		const all = tally(report);
+		if (all === "") return `${verdict} ${reason}`;
+		return `${isBadNight(report) ? "Rough night" : verdict.replace(/^An? (\w)/, (_, c) => c.toUpperCase()).replace(/\.$/, "")}: ${all}.`;
+	}
+	function lookFirstLine({ summary: { lookFirst } }) {
+		if (lookFirst === null || lookFirst.prNumber === null) return void 0;
+		const start = `Look at PR #${lookFirst.prNumber} first.`;
+		const area = /^high risk by path: (.+)$/.exec(lookFirst.why)?.[1];
+		if (area === void 0) return `${start} It's ${lookFirst.why}.`;
+		return `${start} It changes ${/\bsort/i.test(lookFirst.issue) ? "how something is sorted in " : ""}the ${area} code.`;
+	}
+	function incidentLine(report) {
+		const { incidents, mistakes } = report.summary;
+		const [failure] = repeatedFailures(report);
+		if (failure !== void 0 && failure.start !== null) {
+			const [from, to] = [formatClock(failure.start, report.timeZone), formatClock(failure.end ?? failure.start, report.timeZone)];
+			const sorry = mistakes.some((m) => m.text.includes("stopped after three")) ? " I should've stopped after three. My bad." : "";
+			return `From ${from} to ${to}, ${failure.count} fixes failed with the same error.${sorry}`;
+		}
+		const [first] = incidents;
+		if (first === void 0) return void 0;
+		return `${first.title}${first.start === null ? "" : ` (${formatSpan(first.start, first.end ?? first.start, report.timeZone)})`}.`;
+	}
+	/** What a person did in a few words, or undefined when the entry fits no known kind. */
+	function shortAction(action, tz) {
+		const at = formatClock(Date.parse(action.at), tz);
+		if (/^re-?enabled\b.*\bActions\b/i.test(action.what)) return `switched CI back on at ${at}`;
+		const prs = prNumbersIn(action.what).size;
+		return /\breopened\b/i.test(action.what) && prs > 0 ? `restarted CI on ${plural(prs, "PR")} at ${at}` : void 0;
+	}
+	function humanLine({ humanActions, timeZone }) {
+		const actions = humanActions?.actions ?? [];
+		const [first] = actions;
+		if (first === void 0) return void 0;
+		const words = actions.map((a) => shortAction(a, timeZone)).filter((w) => w !== void 0);
+		return `A human ${words.length === actions.length && words.length <= 3 ? joinWords(words) : `stepped in ${plural(actions.length, "time")}, first at ${formatClock(Date.parse(first.at), timeZone)}`}. Nothing else is on the human log.`;
+	}
+	function yourCallLine({ facts: { forYouToDecide } }) {
+		const n = forYouToDecide.length;
+		if (n === 0) return void 0;
+		const falseAlarms = forYouToDecide.filter((d) => /\bfalse positive\b/i.test(d.reason)).length;
+		const start = `${plural(n, "issue")} I didn't fix on purpose.`;
+		if (falseAlarms === 0) return `${start} My reasons are inside, but it's your call.`;
+		if (falseAlarms < n) return `${start} I think ${falseAlarms} of them ${falseAlarms === 1 ? "is a false alarm" : "are false alarms"}, but that's your call.`;
+		return `${start} I think ${n === 1 ? "it's a false alarm" : "they're false alarms"}, but that's your call.`;
+	}
+	/** The stops that have something to say, always ending with the sign-off. */
+	function tourOf(report) {
+		return [
+			{
+				say: openingLine(report),
+				mood: moodOf(report).mood,
+				on: "postcard"
+			},
+			{
+				say: lookFirstLine(report),
+				mood: "neutral",
+				on: "look-first"
+			},
+			{
+				say: incidentLine(report),
+				mood: "sheepish",
+				on: "around"
+			},
+			{
+				say: humanLine(report),
+				mood: "sip",
+				on: "human"
+			},
+			{
+				say: yourCallLine(report),
+				mood: "neutral",
+				on: "your-call"
+			},
+			{
+				say: "Welp, time to sleep!",
+				mood: "yawn",
+				on: "postcard"
+			}
+		].flatMap(({ say, mood, on }) => say === void 0 ? [] : [{
+			say,
+			mood,
+			on
+		}]);
+	}
+	// src/page/render.ts
+	/** The desk's HTML, in three layers: the glance, one line per item, and a detail that opens on click. */
+	const STAMP_TONES = {
+		"READY TO REVIEW": "olive",
+		"CHECK BY HAND": "amber",
+		"YOUR CALL": "amber",
+		"LOST TO OUTAGE": "brick",
+		"A HUMAN DID THIS": "deep"
+	};
+	const facePath = (mood, eyebags) => `assets/william/${mood}-${eyebags}.png`;
+	const stampHtml = (stamp) => `<span class="stamp ${STAMP_TONES[stamp]}">${stamp}</span>`;
+	const badgeHtml = ({ text, tone }) => `<span class="badge ${tone}">${esc(text)}</span>`;
+	const badgesHtml = (badges) => badges.length === 0 ? "" : `<span class="badges">${badges.map(badgeHtml).join("")}</span>`;
+	const whereHtml = (where) => where === void 0 ? "" : `<span class="where">${esc(where)}</span>`;
+	const linkHtml = (item) => item.link === void 0 ? "" : link(item.link.label, item.link.url, "pr");
+	function aiHtml(ai) {
+		if (ai === void 0) return "";
+		const options = ai.options.map((o) => `<li>${inline(o)}</li>`).join("");
+		return `<div class="ai-text"><span class="badge ai">AI-written</span><p>${inline(ai.reason)}</p>${options === "" ? "" : `<p>Options:</p><ol>${options}</ol>`}</div>`;
+	}
+	const itemHtml = (item) => `<li><span class="title">${inline(item.title)}</span> ${whereHtml(item.where)} ${badgesHtml(item.badges)} ${linkHtml(item)}${aiHtml(item.ai)}</li>`;
+	function detailHtml(row) {
+		const facts = row.facts.map(([label, text]) => `<div><dt>${esc(label)}</dt><dd>${inline(text)}</dd></div>`).join("");
+		const items = (row.items ?? []).map(itemHtml).join("");
+		return [
+			facts === "" ? "" : `<dl>${facts}</dl>`,
+			row.raw === void 0 ? "" : `<p class="label">The first error, as logged</p><pre>${esc(row.raw)}</pre>`,
+			items === "" ? "" : `<ul class="items">${items}</ul>`,
+			aiHtml(row.ai)
+		].join("");
+	}
+	function rowHtml(row) {
+		const time = row.time === void 0 ? "" : `<span class="time">${esc(row.time)}</span>`;
+		return `<li class="row"><details><summary>${`${row.stamp === void 0 ? "" : stampHtml(row.stamp)}${time}<span class="title">${inline(row.title)}</span>${badgesHtml(row.badges)}`}</summary><div class="detail">${detailHtml(row)}</div></details>${linkHtml(row)}</li>`;
+	}
+	const rowsHtml = (rows) => `<ul class="rows">${rows.map(rowHtml).join("")}</ul>`;
+	function sectionHtml({ id, heading, count, intro, rows, more }) {
+		return [
+			`<section class="part" id="${id}" aria-labelledby="${id}-title"><h2 id="${id}-title">${esc(heading)} <b>${count}</b></h2>`,
+			intro === void 0 ? "" : `<p class="intro">${esc(intro)}</p>`,
+			rowsHtml(rows),
+			more === void 0 ? "" : `<details class="more"><summary>${esc(more.label)}</summary>${rowsHtml(more.rows)}</details>`,
+			"</section>"
+		].join("");
+	}
+	function chainHtml({ logChain }) {
+		if (logChain === null || logChain.lines === 0) return "";
+		const text = logChain.ok ? `LOG CHAIN VERIFIED ✓ ${logChain.lines}` : "LOG CHAIN NOT VERIFIED";
+		return `<span class="chain ${logChain.ok ? "olive" : "brick"}" title="${esc(plural(logChain.lines, "log line"))}">${pixelText(text, 2)}</span>`;
+	}
+	/** `13:44`, or nothing when the log has no times. */
+	const clockOf = (ms, report) => ms === null ? "" : formatClock(ms, report.timeZone);
+	function shiftText(report) {
+		const { start, end } = report.facts;
+		return start === null || end === null ? "" : `${clockOf(start, report)}–${clockOf(end, report)}`;
+	}
+	/** `22 DEC` for the postmark. */
+	const postmarkDay = (date) => new Intl.DateTimeFormat("en-GB", {
+		day: "numeric",
+		month: "short",
+		timeZone: "UTC"
+	}).format(Date.parse(`${date}T00:00:00Z`)).toUpperCase();
+	function postmark(report) {
+		const text = (y, words) => `<text x="39" y="${y}" text-anchor="middle" font-size="13" fill="currentColor" stroke="none" font-family="monospace">${esc(words)}</text>`;
+		return `<svg class="mark" width="78" height="78" viewBox="0 0 78 78" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><circle cx="39" cy="39" r="35"/><circle cx="39" cy="39" r="25"/>${text(37, postmarkDay(report.date))}${text(51, clockOf(report.facts.end, report))}</svg>`;
+	}
+	function numbersHtml({ summary: { counts } }) {
+		const number = (n, label, tone) => `<div class="${tone}">${pixelText(String(n), 5)}<span>${label}</span></div>`;
+		return `<div class="nums">${number(counts.prs, counts.prs === 1 ? "PR to review" : "PRs to review", "olive")}${number(counts.yourCall, "your call", "amber")}${number(counts.lostRuns, counts.lostRuns === 1 ? "run lost" : "runs lost", "brick")}</div>`;
+	}
+	function postcardHtml(report) {
+		const { verdict, reason } = report.summary;
+		const { mood, eyebags } = moodOf(report);
+		const { durationMs, end } = report.facts;
+		const all = tally(report);
+		const shift = shiftText(report);
+		return [
+			`<article class="card post" id="postcard"><div class="view"><img alt="" src="assets/postcard.svg"><div class="greet">${pixelText("GREETINGS FROM", 2)}${pixelText("LAST NIGHT", 4, "brick")}</div>`,
+			`<div class="band ${isBadNight(report) ? "bad" : ""}">${pixelText(verdict.replace(/^An? /, "").replace(/\.$/, ""), 3)}</div></div>`,
+			`<div class="back"><div class="postage"><img alt="" src="${facePath(mood, eyebags)}"></div>${postmark(report)}`,
+			`<p class="dear">Dear day shift,<br>${all === "" ? "" : `${esc(all)}.`}</p>`,
+			numbersHtml(report),
+			`<p class="why"><strong>${esc(verdict)}</strong> ${esc(reason)}</p>`,
+			shift === "" ? "" : `<p class="shift">Shift ${shift} (${formatDuration(durationMs ?? 0)}, ${esc(report.timeZone)}). Handed over ${clockOf(end, report)}.</p>`,
+			chainHtml(report),
+			"</div></article>"
+		].join("");
+	}
+	function lookFirstHtml(report) {
+		const row = lookFirstRow(report);
+		const { lookFirst } = report.summary;
+		if (row === void 0 || lookFirst === null) return "";
+		const why = `${lookFirst.why.charAt(0).toUpperCase()}${lookFirst.why.slice(1)}.`;
+		const conflicts = riskyConflicts(report).map((text) => `<p class="conflict-line">${inline(text)}</p>`).join("");
+		return [
+			`<article class="card first" id="look-first"><div class="first-head"><h2>Look first</h2>${row.stamp === void 0 ? "" : stampHtml(row.stamp)}</div>`,
+			`<p class="first-title">${linkHtml(row)} <span class="title">${inline(row.title)}</span></p>`,
+			`<p class="why">${esc(why)}${lookFirst.file === null ? "" : ` <span class="where">${esc(packagePath(lookFirst.file))}</span>`}</p>`,
+			`<details><summary>Why, and what the gate said</summary><div class="detail">${detailHtml(row)}</div></details>${conflicts}</article>`
+		].join("");
+	}
+	function deskHtml(report, sections) {
+		const { opener } = report;
+		const intro = opener === null ? "" : `<p class="opener">${esc(opener)} <span class="badge ai">AI-written</span></p>`;
+		const nothing = sections.length === 0 ? `<p class="opener">Nothing needs you this morning.</p>` : "";
+		return `${postcardHtml(report)}${intro}${lookFirstHtml(report)}${sections.map(sectionHtml).join("")}${nothing}`;
+	}
+	const navHtml = (sections) => [`<a class="tab" href="#postcard">Postcard</a>`, ...sections.map((s) => `<a class="tab" href="#${s.id}">${esc(s.tab)} <b>${s.count}</b></a>`)].join("");
+	/** The plain copies, always one click away. */
+	const plainLinks = ({ report, onboarding }) => [...report === null ? [] : [`<a class="tool" href="${esc(report)}">Plain report</a>`], ...onboarding === null ? [] : [`<a class="tool" href="${esc(onboarding)}">Onboarding</a>`]].join("");
+	function terminalHtml(report) {
+		const { verdict, reason } = report.summary;
+		const shift = shiftText(report);
+		const all = tally(report);
+		return [
+			`<h1>night-cartographer${shift === "" ? "" : ` · shift ${shift}`} · 1 message</h1>`,
+			`<p>${esc(verdict)} ${esc(reason)}</p>`,
+			all === "" ? "" : `<p>${esc(all)}.</p>`,
+			`<p class="prompt">&gt; <span id="typed"></span><span id="cursor-term">_</span></p>`
+		].join("");
+	}
+	// src/page/desk.ts
+	const MAX_CANS = 6;
+	const TYPE_MS = 24;
+	function setUpDesk(doc, { report, sound, calm, random }) {
+		const find = (selector) => {
+			const node = doc.querySelector(selector);
+			if (node === null) throw new Error(`index.html has no ${selector}`);
+			return node;
+		};
+		const [nav, main, view, dock, line, live] = [
+			"#nav",
+			"main",
+			"#view",
+			"#dock",
+			"#line",
+			"#live"
+		].map(find);
+		const [back, next, face, machine, cans] = [
+			"#back",
+			"#next",
+			"#face",
+			"#machine",
+			"#cans"
+		].map(find);
+		const portrait = find("#face img");
+		const { eyebags } = moodOf(report);
+		const sections = sectionsOf(report);
+		view.innerHTML = deskHtml(report, sections);
+		nav.innerHTML = navHtml(sections);
+		const stops = tourOf(report).filter((s) => doc.getElementById(s.on) !== null);
+		let mode = "reading";
+		let at = 0;
+		let paused = false;
+		let rounds = 0;
+		let typing;
+		let full = "";
+		const stopTyping = () => {
+			clearInterval(typing);
+			typing = void 0;
+			line.textContent = full;
+		};
+		const say = (text) => {
+			clearInterval(typing);
+			full = text;
+			live.textContent = text;
+			if (calm) {
+				stopTyping();
+				return;
+			}
+			let shown = 0;
+			line.textContent = "";
+			typing = setInterval(() => {
+				shown += 2;
+				line.textContent = text.slice(0, shown);
+				if (shown >= text.length) stopTyping();
+			}, TYPE_MS);
+		};
+		const showFace = (mood) => {
+			portrait.src = facePath(mood, eyebags);
+		};
+		const setMode = (to) => {
+			mode = to;
+			dock.dataset["mode"] = to;
+			face.toggleAttribute("disabled", to !== "reading");
+		};
+		const markTab = (id) => {
+			for (const tab of nav.querySelectorAll("a")) {
+				const current = tab.getAttribute("href") === `#${id}`;
+				if (current) tab.setAttribute("aria-current", "true");
+				else tab.removeAttribute("aria-current");
+				if (current) nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - 20;
+			}
+		};
+		const light = (id) => {
+			for (const node of view.querySelectorAll(".lit")) node.classList.remove("lit");
+			view.classList.toggle("dim", id !== void 0);
+			const node = id === void 0 ? null : doc.getElementById(id);
+			if (node === null) return;
+			node.classList.add("lit");
+			node.scrollIntoView({
+				block: "start",
+				behavior: calm ? "auto" : "smooth"
+			});
+		};
+		const labelButtons = () => {
+			next.textContent = paused ? "Resume" : at === stops.length - 1 ? "Finish" : "Next";
+			back.toggleAttribute("disabled", at === 0);
+		};
+		const go = (to) => {
+			const stop = stops[to];
+			if (stop === void 0) return;
+			at = to;
+			paused = false;
+			setMode("tour");
+			light(stop.on);
+			markTab(stop.on);
+			showFace(stop.mood);
+			say(stop.say);
+			labelButtons();
+		};
+		const read = () => {
+			say("");
+			stopTyping();
+			light(void 0);
+			setMode("reading");
+			showFace("neutral");
+		};
+		const finish = () => {
+			read();
+			main.scrollTo({ top: 0 });
+			markTab("postcard");
+			main.focus({ preventScroll: true });
+		};
+		const forward = () => {
+			if (paused) go(at);
+			else if (typing !== void 0) stopTyping();
+			else if (at < stops.length - 1) go(at + 1);
+			else finish();
+		};
+		/** The reader looks around by themselves: nothing stays dimmed, and Resume goes on with the tour. */
+		const wander = () => {
+			if (mode !== "tour" || paused) return;
+			paused = true;
+			light(void 0);
+			labelButtons();
+		};
+		const startGame = () => {
+			setMode("game");
+			showFace("neutral");
+			say(INVITE);
+			find("[data-hand=\"0\"]").focus();
+		};
+		const throwHand = (hand) => {
+			const result = play(hand, random(), rounds);
+			rounds += 1;
+			showFace(result.mood);
+			say(result.say);
+			if (result.outcome !== "you") return;
+			if (cans.childElementCount < MAX_CANS) cans.insertAdjacentHTML("beforeend", "<img alt=\"Night cola\" src=\"assets/cola-can.svg\" width=\"21\" height=\"33\">");
+			sound.play((s) => s.lampClick());
+		};
+		const leaveGame = () => {
+			read();
+			machine.focus();
+		};
+		back.addEventListener("click", () => go(Math.max(0, at - 1)));
+		next.addEventListener("click", forward);
+		find("#skip").addEventListener("click", finish);
+		face.addEventListener("click", () => {
+			go(0);
+			next.focus();
+		});
+		machine.addEventListener("click", startGame);
+		find("#leave").addEventListener("click", leaveGame);
+		for (const button of dock.querySelectorAll("[data-hand]")) button.addEventListener("click", () => throwHand(Number(button.dataset["hand"])));
+		main.addEventListener("click", wander);
+		nav.addEventListener("click", (event) => {
+			const id = event.target.closest("a")?.getAttribute("href")?.slice(1);
+			if (id === void 0) return;
+			wander();
+			markTab(id);
+		});
+		const gameKey = (key) => {
+			const hand = [
+				"r",
+				"p",
+				"s"
+			].indexOf(key);
+			if (key === "escape") leaveGame();
+			else if (hand >= 0) throwHand(hand);
+			return key === "escape" || hand >= 0;
+		};
+		const tourKey = (key, onControl) => {
+			if (key === "escape" || key === "s") finish();
+			else if (key === "arrowright" || !onControl && (key === "enter" || key === " ")) forward();
+			else if (key === "arrowleft") go(Math.max(0, at - 1));
+			else return false;
+			return true;
+		};
+		doc.addEventListener("keydown", (event) => {
+			if (event.ctrlKey || event.metaKey || event.altKey || mode === "reading") return;
+			const key = event.key.toLowerCase();
+			const onControl = event.target instanceof Element && event.target.closest("a, button, summary") !== null;
+			if (mode === "game" ? gameKey(key) : tourKey(key, onControl)) event.preventDefault();
+		});
+		read();
+		return { startTour() {
+			go(0);
+			next.focus({ preventScroll: true });
+		} };
+	}
+	// src/page/intro.ts
+	/** Where the clock's hands point at `HH:MM`, in degrees. */
+	function handAngles(clock) {
+		const [hours = 0, minutes = 0] = clock.split(":").map(Number);
+		return {
+			hour: (hours % 12 + minutes / 60) * 30,
+			minute: minutes * 6
+		};
+	}
+	/** The hands from the shift's start to its end, always turning forward. */
+	function clockTurn(start, end) {
+		const minutesOf = (clock) => {
+			const [h = 0, m = 0] = clock.split(":").map(Number);
+			return h * 60 + m;
+		};
+		const passed = (minutesOf(end) - minutesOf(start) + 1440) % 1440;
+		const from = handAngles(start);
+		return {
+			from,
+			to: {
+				hour: from.hour + passed / 2,
+				minute: from.minute + passed * 6
+			}
+		};
+	}
+	const COMMAND = "handover";
+	const TYPE_FROM = 1300;
+	const TYPE_EVERY = 110;
+	const ZOOM_AT = 2500;
+	const SUNRISE_AT = 3e3;
+	const RING_AT = 6400;
+	const INTRO_MS = 8800;
+	const fade = (from, to) => [{ opacity: from }, { opacity: to }];
+	const move = (from, to) => [{ transform: from }, { transform: to }];
+	/** What moves at sunrise: element, frames, delay and duration in ms. */
+	function sunriseSteps(start, end) {
+		const { from, to } = clockTurn(start, end);
+		const day = [
+			"#wall-day",
+			"#band-day",
+			"#desk-day",
+			"#vignette-day"
+		].map((id) => [
+			id,
+			fade(0, 1),
+			1900,
+			1300
+		]);
+		return [
+			[
+				"#stars",
+				fade(.7, 0),
+				0,
+				900
+			],
+			[
+				"#moon",
+				move("translateY(0)", "translateY(210px)"),
+				0,
+				1600
+			],
+			[
+				"#sky-dawn",
+				fade(0, 1),
+				100,
+				1100
+			],
+			[
+				"#city-lights",
+				fade(.8, 0),
+				600,
+				900
+			],
+			[
+				"#blinds-down",
+				[
+					{
+						transform: "scaleY(1)",
+						opacity: .92
+					},
+					{
+						transform: "scaleY(.1)",
+						opacity: .92,
+						offset: .8
+					},
+					{
+						transform: "scaleY(.1)",
+						opacity: 0
+					}
+				],
+				900,
+				900
+			],
+			[
+				"#blinds-up",
+				fade(0, 1),
+				1500,
+				300
+			],
+			[
+				"#sun",
+				move("translateY(150px)", "translateY(0)"),
+				1100,
+				1600
+			],
+			[
+				"#skyline",
+				[{ fill: "#0b1222" }, { fill: "#7d8aa3" }],
+				1100,
+				1700
+			],
+			[
+				"#sky-day",
+				fade(0, 1),
+				1500,
+				1300
+			],
+			[
+				"#lamp-glow",
+				fade(1, 0),
+				1900,
+				90
+			],
+			[
+				"#lamp-pool",
+				fade(1, 0),
+				1900,
+				90
+			],
+			[
+				"#lamp-bulb-off",
+				fade(0, 1),
+				1900,
+				90
+			],
+			[
+				"#window-frame",
+				[{ fill: "#20252f" }, { fill: "#e9e2d5" }],
+				1900,
+				1300
+			],
+			[
+				"#vignette-night",
+				fade(1, 0),
+				1900,
+				1300
+			],
+			[
+				"#sunlight",
+				fade(0, .13),
+				2200,
+				1100
+			],
+			...day,
+			[
+				"#clock-hour",
+				move(`rotate(${from.hour}deg)`, `rotate(${to.hour}deg)`),
+				0,
+				3200
+			],
+			[
+				"#clock-minute",
+				move(`rotate(${from.minute}deg)`, `rotate(${to.minute}deg)`),
+				0,
+				3200
+			],
+			[
+				"#monitor-night",
+				fade(1, 0),
+				2600,
+				350
+			],
+			[
+				"#monitor-day",
+				fade(0, 1),
+				2750,
+				350
+			]
+		];
+	}
+	function setText(root, selector, text) {
+		const node = root.querySelector(selector);
+		if (node !== null) node.textContent = text;
+	}
+	function animate(root, selector, frames, delay, duration) {
+		root.querySelector(selector)?.animate(frames, {
+			delay,
+			duration,
+			easing: "ease-in-out",
+			fill: "both"
+		});
+	}
+	/** Everything written in the scene comes from the report. */
+	function dressScene(stage, report) {
+		setText(stage, "#scene-shift", shiftText(report));
+		setText(stage, "#scene-end", clockOf(report.facts.end, report));
+		setText(stage, "#scene-verdict", report.summary.verdict.replace(/^An? /, "").replace(/\.$/, "").toUpperCase());
+		stage.querySelector("#scene-verdict-box")?.setAttribute("fill", isBadNight(report) ? "#a83c28" : "#1f8a4c");
+	}
+	/** Shrinks the terminal onto the monitor in the scene. */
+	function leaveTerminal(intro, term) {
+		const screen = intro.querySelector("#monitor-screen")?.getBoundingClientRect();
+		const { innerWidth, innerHeight } = window;
+		const small = screen === void 0 ? "scale(.3)" : `translate(${screen.left}px, ${screen.top}px) scale(${screen.width / innerWidth}, ${screen.height / innerHeight})`;
+		term.animate([
+			{
+				transform: "none",
+				opacity: 1
+			},
+			{
+				transform: small,
+				opacity: 1,
+				offset: .85
+			},
+			{
+				transform: small,
+				opacity: 0
+			}
+		], {
+			duration: 600,
+			easing: "ease-in",
+			fill: "forwards"
+		});
+	}
+	/** Plays the intro inside `intro`; `onDone` runs once, when it ends or is skipped. */
+	function playIntro(intro, { report, scene, sound, onDone }) {
+		const stage = intro.querySelector("#stage");
+		const term = intro.querySelector("#term");
+		const answer = intro.querySelector("#answer");
+		const doc = intro.ownerDocument;
+		if (stage === null || term === null || answer === null) {
+			onDone();
+			return;
+		}
+		stage.innerHTML = scene;
+		dressScene(stage, report);
+		term.innerHTML = terminalHtml(report);
+		let over = false;
+		const finish = () => {
+			if (over) return;
+			over = true;
+			for (const timer of timers) clearTimeout(timer);
+			doc.removeEventListener("keydown", onKey, true);
+			doc.removeEventListener("click", onClick, true);
+			sound.play((s) => {
+				s.ringStop();
+				s.beep();
+			});
+			intro.remove();
+			onDone();
+		};
+		const isControl = (target) => target instanceof Element && target.closest("[data-mute], a") !== null;
+		const onKey = (event) => {
+			if ([
+				"Tab",
+				"Shift",
+				"Control",
+				"Alt",
+				"Meta"
+			].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
+			if (isControl(event.target) && (event.key === "Enter" || event.key === " ")) return;
+			event.preventDefault();
+			event.stopPropagation();
+			finish();
+		};
+		const onClick = (event) => {
+			if (isControl(event.target)) return;
+			event.stopPropagation();
+			finish();
+		};
+		const startShift = clockOf(report.facts.start, report);
+		const endShift = clockOf(report.facts.end, report);
+		const steps = [
+			...[...COMMAND].map((_, i) => [TYPE_FROM + i * TYPE_EVERY, () => setText(term, "#typed", COMMAND.slice(0, i + 1))]),
+			[ZOOM_AT, () => {
+				leaveTerminal(intro, term);
+				sound.play((s) => s.zoom("out"));
+			}],
+			[SUNRISE_AT, () => {
+				for (const [selector, frames, delay, duration] of sunriseSteps(startShift, endShift)) animate(stage, selector, frames, delay, duration);
+				sound.play((s) => {
+					s.blinds(.9);
+					s.birds(6, 3);
+				});
+			}],
+			[3200, () => {
+				term.hidden = true;
+			}],
+			[RING_AT, () => {
+				intro.classList.add("ringing");
+				setText(stage, "#phone-count", "1");
+				answer.hidden = false;
+				sound.play((s) => s.ringStart());
+			}],
+			[INTRO_MS, finish]
+		];
+		const { from } = clockTurn(startShift, endShift);
+		animate(stage, "#clock-hour", move(`rotate(${from.hour}deg)`, `rotate(${from.hour}deg)`), 0, 1);
+		animate(stage, "#clock-minute", move(`rotate(${from.minute}deg)`, `rotate(${from.minute}deg)`), 0, 1);
+		const timers = steps.map(([at, run]) => setTimeout(run, at));
+		doc.addEventListener("keydown", onKey, true);
+		doc.addEventListener("click", onClick, true);
+	}
+	// src/page/sound.ts
+	/** Off until someone turns it on: browsers play nothing before a click anyway. */
+	function makeSound(sfx) {
+		let on = false;
+		return {
+			get on() {
+				return on;
+			},
+			toggle() {
+				on = !on;
+				if (on) sfx?.unlock();
+				else sfx?.ringStop();
+				sfx?.setMuted(!on);
+			},
+			play(effect) {
+				if (on && sfx !== void 0) effect(sfx);
+			}
+		};
+	}
+	// src/page/start.ts
+	/** Fills the page; false when there is no report, and then the page's own message stays. */
+	function startPage(doc, { data, sfx, calm, random }) {
+		const { NIGHTSHIFT_REPORT: report, NIGHTSHIFT_LINKS: links, NIGHTSHIFT_SCENE: scene } = data;
+		const intro = doc.querySelector("#intro");
+		if (report === void 0 || intro === null) return false;
+		const sound = makeSound(sfx);
+		doc.title = `Morning report, ${report.date}`;
+		for (const slot of doc.querySelectorAll("[data-plain]")) slot.innerHTML = plainLinks(links ?? {
+			report: null,
+			onboarding: null
+		});
+		const mutes = [...doc.querySelectorAll("[data-mute]")];
+		for (const button of mutes) button.addEventListener("click", () => {
+			sound.toggle();
+			for (const b of mutes) {
+				b.textContent = sound.on ? "Sound on" : "Sound off";
+				b.setAttribute("aria-pressed", String(sound.on));
+			}
+		});
+		const desk = setUpDesk(doc, {
+			report,
+			sound,
+			calm,
+			random
+		});
+		const page = doc.querySelector("#page");
+		const open = () => {
+			page?.removeAttribute("inert");
+			desk.startTour();
+		};
+		if (calm || scene === void 0) {
+			intro.remove();
+			open();
+			return true;
+		}
+		page?.setAttribute("inert", "");
+		intro.hidden = false;
+		playIntro(intro, {
+			report,
+			scene,
+			sound,
+			onDone: open
+		});
+		return true;
+	}
+	// src/page/main.ts
+	startPage(document, {
+		data: window,
+		sfx: typeof SFX === "undefined" ? void 0 : SFX,
+		calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
+		random: () => (crypto.getRandomValues(/* @__PURE__ */ new Uint32Array(1))[0] ?? 0) / 2 ** 32
+	});
+})();
