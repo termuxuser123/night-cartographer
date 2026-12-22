@@ -1,0 +1,13 @@
+{
+  "schema": "nightshift.durable-runs-export/v1",
+  "storeSha256": "5e028c3b8edf585d804cc06ab51a67fdfe883bd0eb6ddc6221a5d4f5f928c598",
+  "runs": [
+    {
+      "id": "durable_run_66a0047f-0c7f-47c7-a208-aae48b549fcd",
+      "status": "succeeded",
+      "createdAt": "2026-12-22T00:14:09.554Z",
+      "startedAt": "2026-12-22T00:14:10.777Z",
+      "endedAt": "2026-12-22T08:14:10.767Z"
+    }
+  ]
+}
