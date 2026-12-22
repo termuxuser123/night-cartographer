@@ -69,4 +69,22 @@ describe("CLI dispatch", () => {
 
     expect(out).toEqual(["# Morning", "CHECK FAIL", "SMOKE OK"]);
   });
+
+  it("dispatches post-report: a dry run prints the card, a real post stays quiet", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const card = { title: "t", color: 1, description: "d", fields: [], footer: { text: "f" } };
+    const runPostReport = vi.fn(async (args: { dryRun: boolean }, log: (m: string) => void) => {
+      log("posted");
+      return { card, posted: !args.dryRun };
+    });
+    const io = { stdout: (t: string) => out.push(t), stderr: (t: string) => err.push(t), runPostReport };
+    expect(await dispatchCli(["post-report", "--report", "r.json", "--note", "n", "--dry-run"], io)).toBe(0);
+    expect(runPostReport).toHaveBeenLastCalledWith(expect.objectContaining({ reportPath: "r.json", note: "n", dryRun: true }), expect.any(Function));
+    expect(out).toEqual([JSON.stringify(card, null, 2)]);
+    expect(await dispatchCli(["post-report", "--report", "r.json"], io)).toBe(0);
+    expect(out).toHaveLength(1);
+    expect(err).toEqual(["posted", "posted"]);
+    expect(CLI_USAGE).toContain("post-report");
+  });
 });

@@ -360,3 +360,31 @@ describe("modelFor", () => {
     expect(() => modelFor(DEFAULT_CONFIG, "poet")).toThrow('no model configured for agent "poet" (nightshift.yaml models.poet)');
   });
 });
+
+describe("report.site_url", () => {
+  it("is left out by default, and read with exactly one trailing slash", () => {
+    expect(DEFAULT_CONFIG.report).toEqual({});
+    expect(parseNightshiftConfig({}).report).toEqual({});
+    expect(parseNightshiftConfig({ report: {} }).report).toEqual({});
+    expect(parseNightshiftConfig({ report: { site_url: null } }).report).toEqual({});
+    for (const url of ["https://example.com/night", "https://example.com/night/", " https://example.com/night// "]) {
+      expect(parseNightshiftConfig({ report: { site_url: url } }).report).toEqual({ siteUrl: "https://example.com/night/" });
+    }
+    expect(parseNightshiftConfig({ report: { site_url: "http://localhost:8080" } }).report.siteUrl).toBe("http://localhost:8080/");
+  });
+
+  it("refuses what is not a web address", () => {
+    const bad = (site_url: unknown) => () => parseNightshiftConfig({ report: { site_url } });
+    expect(bad(3)).toThrow("report.site_url must be a non-blank string");
+    expect(bad("  ")).toThrow("report.site_url must be a non-blank string");
+    expect(bad("ftp://example.com/")).toThrow("report.site_url must be an http(s) URL");
+    expect(bad("example.com")).toThrow("report.site_url must be an http(s) URL");
+    expect(bad("https://")).toThrow("report.site_url must be an http(s) URL");
+    expect(bad("https://a b.test/")).toThrow("report.site_url must be an http(s) URL");
+    expect(() => parseNightshiftConfig({ report: [] })).toThrow("report must be a mapping");
+  });
+
+  it("is set in the repo's nightshift.yaml", () => {
+    expect(loadNightshiftConfig(REPO_CONFIG).report.siteUrl).toBe("https://termuxuser123.github.io/night-cartographer/");
+  });
+});

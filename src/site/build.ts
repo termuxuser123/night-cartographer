@@ -1,8 +1,9 @@
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseFlags } from "../cli/flags.js";
-import { MORNING_REPORT_SCHEMA } from "../report/json.js";
+import { MORNING_REPORT_SCHEMA, type MorningReportJson } from "../report/json.js";
 import { guideHtml } from "./guide.js";
+import { writeWilliamCard } from "./william-card.js";
 
 /** Writes the handover page's data into `site/`: scripts that set `window` values, so the page needs no fetch(). */
 
@@ -37,10 +38,10 @@ export function newestDate(runsDir: string): string {
 /** `window.NAME = value;`, with nothing in it that could end a script. */
 const assign = (name: string, value: unknown): string => `window.${name} = ${JSON.stringify(value).replaceAll("<", String.raw`\u003c`)};\n`;
 
-function readReport(path: string): unknown {
+function readReport(path: string): MorningReportJson {
   const report = JSON.parse(readFileSync(path, "utf8")) as { schema?: unknown };
   if (report.schema !== MORNING_REPORT_SCHEMA) throw new Error(`${path} is not a ${MORNING_REPORT_SCHEMA} report`);
-  return report;
+  return report as MorningReportJson;
 }
 
 /** Copies a plain file next to the page, or removes an older night's copy; returns the link to it. */
@@ -65,7 +66,7 @@ function writeGuide(from: string, siteDir: string): string | null {
   return null;
 }
 
-/** Writes report-data.js, scene.js, the plain copies and the guide's sheet; returns the date shown. */
+/** Writes report-data.js, scene.js, the plain copies, the guide's sheet and William's card face; returns the date shown. */
 export function writeSiteData({ runsDir, siteDir, date = newestDate(runsDir) }: SiteArgs): string {
   const report = readReport(reportPath(runsDir, date, "json"));
   const links = {
@@ -77,5 +78,6 @@ export function writeSiteData({ runsDir, siteDir, date = newestDate(runsDir) }: 
   writeFileSync(join(siteDir, "report-data.js"), `${assign("NIGHTSHIFT_REPORT", report)}${assign("NIGHTSHIFT_LINKS", links)}`);
   // The page animates parts of the scene, which it can't do inside an <img>.
   writeFileSync(join(siteDir, "scene.js"), assign("NIGHTSHIFT_SCENE", readFileSync(join(siteDir, "assets", "scene.svg"), "utf8")));
+  writeWilliamCard(siteDir, report);
   return date;
 }
