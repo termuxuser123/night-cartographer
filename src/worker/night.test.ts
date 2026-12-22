@@ -32,6 +32,8 @@ interface Scenario {
   /** Tirion answers with a usage limit that resets at this time, until then. */
   readonly limitedUntil?: number;
   readonly gates?: readonly ("OK" | "ERROR")[];
+  /** While true, Tirion exits 1 with `provider stream failed` (the Dec 22 outage). */
+  readonly providerDown?: (at: number) => boolean;
 }
 
 /** A night run on a fake clock that only moves when the worker sleeps (or `clock.at` is set). */
@@ -64,6 +66,10 @@ function setup(scenario: Scenario) {
     if (clock.at < tirion.limitedUntil) {
       const error = `You've hit your usage limit; resets at ${iso(tirion.limitedUntil)}`;
       return { exitCode: 1, signal: null, stderr: "429", stdout: JSON.stringify({ schema_version: 1, exit_code: 1, exit_classification: "failure", session_id: "s", error }) };
+    }
+    if (scenario.providerDown?.(clock.at) === true) {
+      const error = "provider stream failed: Claude Code stopped before it answered · try again; gave up after 5 reconnect attempts over 13s; try again";
+      return { exitCode: 1, signal: null, stderr: "", stdout: JSON.stringify({ schema_version: 1, exit_code: 1, exit_classification: "failure", session_id: "s", error }) };
     }
     writeFileSync(join(inv.args[inv.args.indexOf("--cd") + 1] ?? "", "README.md"), `fixed ${tirion.runs.length}\n`);
     return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ schema_version: 1, exit_code: 0, exit_classification: "success", session_id: "s", final_text: "ok" }) };
@@ -122,6 +128,49 @@ describe("a night run", () => {
 
     const verified = await verifyNightStores({ dataDir: s.dataDir, runStorePath: durableRunsPath(s.dataDir) });
     expect(verified.report).toContain("PASS: verified 6 store(s)");
+  }, 60_000);
+
+  it("pauses after three provider failures in a row instead of burning the budget, and stays up until the deadline", async () => {
+    const issues = Array.from({ length: 5 }, (_, i) => smell(`P${i}`, i + 1));
+    const s = setup({ issues, maxRuns: 80, providerDown: () => true });
+    await s.run(8);
+
+    // 3 failures, then one test run after 20, 40 and every 60 min: 3 + 8 runs, not 38 or 80
+    const P = [START, START + 20 * MIN, START + 60 * MIN, ...Array.from({ length: 6 }, (_, i) => START + (120 + 60 * i) * MIN)];
+    expect(s.tirion.runs).toEqual([START, START, ...P]);
+    expect(s.lines("night-end")).toEqual([expect.objectContaining({ at: iso(START + 8 * HOUR) })]);
+    expect(s.lines("worker-end")[0]).toMatchObject({ budgetUsed: s.tirion.runs.length });
+
+    // every run is in the log as a failure with its error; one note per pause
+    const failed = s.lines("step").filter((l) => l.outcome === "failed" && l.step === "fix-0");
+    expect(failed).toHaveLength(s.tirion.runs.length);
+    expect(failed.every((l) => l.error?.includes("provider stream failed"))).toBe(true);
+    const notes = s.lines("night-note").map((l) => l.message).filter((m) => m.includes("no new Tirion run"));
+    expect(notes).toHaveLength(9);
+    expect(notes[0]).toContain("3 Tirion runs in a row failed");
+    expect(notes[0]).toContain("for 20 min");
+    expect(notes[1]).toContain("for 40 min");
+    expect(notes.slice(2).every((n) => n.includes("for 60 min"))).toBe(true);
+    // a job fails for good after its third provider failure, with the real error
+    expect(s.lines("job-outcome").filter((l) => l.outcome === "failed").every((l) => l.reason?.includes("provider failure 3 of 3"))).toBe(true);
+
+    const report = JSON.parse(readFileSync(join(s.dataDir, "reports", "morning-2025-01-11.json"), "utf8")) as { summary: { counts: { lostRuns: number } } };
+    expect(report.summary.counts.lostRuns).toBe(s.tirion.runs.length);
+    const verified = await verifyNightStores({ dataDir: s.dataDir, runStorePath: durableRunsPath(s.dataDir) });
+    expect(verified.report).toContain("PASS: verified 6 store(s)");
+  }, 120_000);
+
+  it("carries on as normal once the test run after a pause answers", async () => {
+    const up = START + 10 * MIN;
+    const s = setup({ issues: [smell("A", 1), smell("B", 2), smell("C", 3)], providerDown: (at) => at < up });
+    await s.run(2);
+    expect(s.tirion.runs.slice(0, 4)).toEqual([START, START, START, START + 20 * MIN]);
+    // A, back in the queue at once, took all three failures and failed for good; B and C waited out the pause
+    expect(s.jobs("sonar-fix:")).toEqual([["sonar-fix:shop:A", "failed"], ["sonar-fix:shop:B", "done"], ["sonar-fix:shop:C", "done"]]);
+    expect(s.lines("job-outcome").filter((l) => l.outcome === "held" && l.reason?.startsWith("provider pause")).map((l) => l.jobId)).toEqual(["sonar-fix:shop:B", "sonar-fix:shop:C"]);
+    const notes = s.lines("night-note").map((l) => l.message);
+    expect(notes.filter((m) => m.includes("no new Tirion run"))).toHaveLength(1);
+    expect(notes.filter((m) => m.includes("carry on as normal"))).toHaveLength(1);
   }, 60_000);
 
   it("sweeps again when the queue runs dry, passing over attempted issues before taking the top N", async () => {

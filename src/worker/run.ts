@@ -29,6 +29,7 @@ import { journalPath, queuePath } from "../paths.js";
 import { parseFixJobId } from "../report/facts.js";
 import { sonarClientFromEnv, type SonarClient } from "../sonar/client.js";
 import type { SonarFetch } from "../sonar/http.js";
+import { openProviderPause } from "../tirion/provider-pause.js";
 import type { TirionRunner } from "../tirion/runner.js";
 import { runReport } from "../report/cli.js";
 import type { PostFetch } from "../report/generate.js";
@@ -204,6 +205,15 @@ export async function runWorker(
     const queuedAtStart = queue.list().filter((item) => item.state === "queued").length;
     log(`queued at start: ${queuedAtStart} job(s) queued (${queue.list().length} total in queue)`);
     const inFlight = openInFlightTracker(join(args.dataDir, "gate", "in-flight.json"));
+    // Provider failures in a row, across fix, map and verify runs, pause new Tirion runs (kept across restarts).
+    const pause = openProviderPause({
+      dataDir: args.dataDir,
+      night: budget.night,
+      note: (message) => {
+        log(message);
+        appendRunLog(runLog, { kind: "night-note", at: at(), message });
+      },
+    });
     const gatekeeper: GatekeeperDeps = {
       config,
       // git and tirion run in other directories, so every path under it must be absolute
@@ -222,6 +232,7 @@ export async function runWorker(
       budget,
       fallbackBudget,
       inFlight,
+      pause,
       enqueue: (job) => submitJob(queue, job),
       attempted: () => new Set(queue.list().map((item) => item.idempotencyKey)),
       ...(window === undefined ? {} : { nightEnd: { deadline: window.deadline, resumeAt: settleEnd(window) } }),
@@ -239,6 +250,7 @@ export async function runWorker(
       budget: (repo) =>
         openMapBudget({ repo: repo.name, maxRuns: repo.map?.maxRunsPerNight ?? 0, dir: join(args.dataDir, "budget"), now: now(), night: budget.night }),
       githubToken: gatekeeper.githubToken,
+      pause,
       log,
       now,
       ...(args.tirionBin === undefined ? {} : { tirionBin: args.tirionBin }),
@@ -268,6 +280,7 @@ export async function runWorker(
           config,
           stateDir: join(args.dataDir, "tirion"),
           fallbackBudget,
+          pause,
           log,
           now: queueNow,
           ...(args.tirionBin === undefined ? {} : { bin: args.tirionBin }),

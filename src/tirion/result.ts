@@ -17,7 +17,12 @@ export type TirionDecision =
   | { readonly kind: "retry"; readonly reason: string }
   /** Stopped by a provider usage or rate limit: not a failure, the job waits and runs again. */
   | { readonly kind: "limited"; readonly reason: string; readonly resetAt: number | undefined }
+  /** The provider stopped before it answered: not the job's fault, so the job goes back in the queue. */
+  | { readonly kind: "provider-failed"; readonly reason: string }
   | { readonly kind: "failed"; readonly reason: string };
+
+/** How Tirion's error starts when the model provider stopped before it answered. */
+export const PROVIDER_FAILED_PREFIX = "provider stream failed";
 
 export interface ProcessExit {
   readonly exitCode: number | null;
@@ -50,7 +55,7 @@ export function parseResultJson(stdout: string): JsonObject | undefined {
 /**
  * Decides what a finished Tirion process means: success, a usage/rate limit (checked before exit 75,
  * since a limit that outlasted Tirion's own retries can surface as a lost connection), safe retry
- * (exit 75), or failure.
+ * (exit 75), a provider that stopped before it answered, or failure.
  */
 export function decideTirionOutcome(exit: ProcessExit, now: number = Date.now()): TirionDecision {
   const json = parseResultJson(exit.stdout);
@@ -59,7 +64,10 @@ export function decideTirionOutcome(exit: ProcessExit, now: number = Date.now())
   if (limit !== undefined) return { kind: "limited", reason: limit.reason, resetAt: limit.resetAt };
   if (exit.exitCode === TIRION_EXIT_RETRYABLE) return { kind: "retry", reason: `tirion lost its connection (exit 75): ${detail}` };
   if (exit.exitCode === null) return { kind: "failed", reason: `tirion was killed by ${exit.signal ?? "an unknown signal"}` };
-  if (exit.exitCode !== 0) return { kind: "failed", reason: `tirion exited ${exit.exitCode}: ${detail}` };
+  if (exit.exitCode !== 0) {
+    const reason = `tirion exited ${exit.exitCode}: ${detail}`;
+    return detail.startsWith(PROVIDER_FAILED_PREFIX) ? { kind: "provider-failed", reason } : { kind: "failed", reason };
+  }
   if (json === undefined) return { kind: "failed", reason: "tirion exited 0 but printed no result JSON" };
   const sessionId = stringField(json, "session_id");
   if (sessionId === undefined) return { kind: "failed", reason: "tirion result JSON has no session_id" };

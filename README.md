@@ -15,7 +15,7 @@ Every night, agents re-check your codebase and onboarding docs, catch bugs where
 - **Deterministic guardrails before any push.** The change guard rejects diffs that touch protected paths (`issues.exclude`, `.github/`, lockfiles, SonarQube config), add suppressions (`NOSONAR`, `eslint-disable`, `oxlint-disable`, `biome-ignore`, `@ts-ignore`, `@ts-nocheck`, or `@ts-expect-error` outside tests), delete/rename/skip tests, or drop assertions (`expect(...)`, `assert(...)`).
 - **Two independent checks on every fix.** Repo-scoped test suites and typechecks verify functional behavior, and the SonarQube Cloud PR Quality Gate enforces the configured code-quality and security profile before a PR stays open.
 - **Effectively-once observable side effects.** Omega durable runs, journaled sagas, idempotency keys, and **reconcile-before-retry** (checking for an existing open PR before creating one, and marker-deduping closing comments) prevent duplicate PRs and comments across crashes and restarts.
-- **Bounded spend and retries.** Hard caps for Tirion runs, fallback-model runs, map runs, repair rounds, and concurrent in-flight PRs are set before the run in `nightshift.yaml`.
+- **Bounded spend and retries.** Hard caps for Tirion runs, fallback-model runs, map runs, repair rounds, and concurrent in-flight PRs are set before the run in `nightshift.yaml`. Added after the Dec 22 run: when 3 Tirion runs in a row fail because the provider stopped before it answered, the worker starts no new Tirion run for 20 minutes (then 40, then 60 while a single test run keeps failing), puts the jobs back in the queue instead of failing them, and lets open PR gate checks carry on.
 - **Credential isolation.** Service tokens (`GITHUB_TOKEN`, `SONAR_TOKEN`), `DISCORD_WEBHOOK_URL`, `OMEGA_HOME`, and orchestrator config variables are stripped from Tirion's child-process environment via `tirionEnv()`, and each run executes in its own isolated git worktree and process group.
 - **Tamper-evident run record & bound report.** Every step, worker event, and startup `run-manifest` (Node version, config SHA-256, Omega version, repo targets, and budgets) is appended to a SHA-256 hash-chained `run-log.jsonl`. Verified across all 6 stores by `nightshift verify-log`, with the final chain hash embedded in `morning-<date>.json` (`runLogHash`).
 - **Deterministic morning report.** Metrics, outcomes, restarts, limit waits, and claims are computed deterministically into Markdown and `nightshift.morning-report/v1` JSON ([docs/morning-report-schema.md](docs/morning-report-schema.md)). The optional LLM opener receives only count/outcome summaries.
@@ -60,7 +60,6 @@ It checked 205 claims from Actual's docs and code (178 verified, 27 not verified
 
 ## What we'd fix next
 
-- Stop after a few identical failures (circuit breaker) and don't spend budget on provider errors.
 - Switch to the fallback model on provider errors, not only on usage limits.
 - The Mapper's verifier can't cite files in `node_modules` when dependencies aren't installed (4 claims), and it compared two different cases once (the false positive above).
 
