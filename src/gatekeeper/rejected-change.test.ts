@@ -99,7 +99,8 @@ describe("a fix that needs a human", () => {
     expect(r.sha()).toBeUndefined();
     expect(r.github.calls).toEqual([]);
     expect(r.done).toMatchObject({ step: "done", outcome: "needs human", data: { rounds: 1, needs_human: DECISION } });
-    expect(r.report.main).toContain("## For you to decide (1)\n\n- **ts:S1 in shop** · `src/a.ts:1` · no PR\n");
+    expect(r.report.main).toMatch(/## For you to decide \(1\)\n\n- \*\*.+\*\* · `src\/a\.ts:1` · no PR · /);
+    expect(r.report.main).toContain(` · no PR · ${REASON} _(AI-written)_\n`);
     expect(r.report.details).toContain(`- **ts:S1 in shop** (src/a.ts:1): ${REASON} Options: (1) Accept the warning (2) Deprecate the option first _(AI-written)_ No PR.`);
     expect(r.report.main).not.toContain("## What I got wrong");
     expect(r.report.main).not.toContain("## Needs you");

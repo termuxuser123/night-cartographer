@@ -22,9 +22,9 @@ Both files are generated deterministically from the same `NightFacts` parsed out
 
 - `verdict`, `reason`: `string`. The verdict is "A bad night." when at least 3 runs were lost to one repeated error or the run budget ran out
 - `counts`: `{ queued, tried, prs, greenGates, greenUnaided, greenAfterHuman, gateTimeouts, yourCall, lostRuns, lostBudgetPercent, waiting }`, all `number` (`lostBudgetPercent` is `null` without a budget). `greenUnaided + greenAfterHuman = greenGates`
-- `lookFirst`: `{ prNumber: number | null, prUrl: string | null, why: string } | null`, the riskiest open PR by the path of its file
+- `lookFirst`: `{ prNumber: number | null, prUrl: string | null, file: string | null, issue: string, why: string } | null`, the riskiest open PR by the path of its file; `issue` is its SonarQube message in plain words
 - `mistakes`: `{ text: string, aiWritten: boolean }[]`, the agents' own mistakes only
-- `incidents`: `{ kind, title, text, start, startIso, end, endIso, count, lostRuns, budgetPercent }[]`, one per cause; `kind` is `"failure"`, `"gate timeout"`, `"usage limit"`, `"restart"`, `"budget"`, `"hold"`, `"worker error"`, `"no sign-off"` or `"log damage"`
+- `incidents`: `{ kind, title, text, start, startIso, end, endIso, count, lostRuns, budgetPercent, rawError }[]`, one per cause; `title` and `text` are plain words and `rawError` (`string | null`) is the first error as logged; `kind` is `"failure"`, `"gate timeout"`, `"usage limit"`, `"restart"`, `"budget"`, `"hold"`, `"worker error"`, `"no sign-off"` or `"log damage"`
 
 ## `humanActions` object
 

@@ -84,6 +84,14 @@ export function prNumbersIn(text: string): Set<number> {
   return found;
 }
 
+/** True when `affects` names this job's PR, or names no PR at all but does name the PR's `owner/repo`. */
+export function affectsPr(action: HumanAction, job: FixJob): boolean {
+  const numbers = prNumbersIn(action.affects);
+  if (numbers.size > 0) return job.prNumber !== undefined && numbers.has(job.prNumber);
+  const slug = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(job.prUrl ?? "")?.[1];
+  return slug !== undefined && action.affects.split(/[\s,;:()]+/).some((word) => word.replace(/\.$/, "") === slug);
+}
+
 /** The action that touched this job's open PR before its gate went green, if one did. */
 export function helpedBy(job: FixJob, actions: readonly HumanAction[]): HumanAction | undefined {
   const green = job.gates.filter((g) => g.status === "OK").at(-1);

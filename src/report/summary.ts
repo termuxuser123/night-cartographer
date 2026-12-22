@@ -1,8 +1,9 @@
 import { wrongClaimText } from "../map/facts.js";
 import { isFixJob, type FixJob, type NightFacts, type RunFailure } from "./facts.js";
-import { actionsOfNight, helpedBy, prNumbersIn, type HumanAction } from "./human-actions.js";
+import { actionsOfNight, affectsPr, helpedBy, type HumanAction } from "./human-actions.js";
+import { packagePath, plainCause, plainIssue, plainJobName } from "./plain.js";
 import { byRisk, highRisk } from "./risk.js";
-import { formatClock, formatDuration, formatSpan, issueName, jobName, list, percent, plural, prRef, prSpan } from "./text.js";
+import { formatClock, formatDuration, formatSpan, list, percent, plural, prRef, prSpan } from "./text.js";
 
 /** What the night adds up to: the counts, the verdict, my own mistakes and the incidents around me. */
 
@@ -41,6 +42,8 @@ export interface Incident {
   readonly count: number;
   /** Tirion fix runs it used up for nothing. */
   readonly lostRuns: number;
+  /** The first error as the log has it: for the details only. */
+  readonly rawError?: string;
 }
 
 export interface NightSummary {
@@ -120,7 +123,7 @@ function verdict(facts: NightFacts, tz: string): Pick<NightSummary, "verdict" | 
 
 /** What a job itself got wrong, as one line; undefined when the job is fine or the trouble came from outside. */
 function jobMistake(job: FixJob): string | undefined {
-  const name = `**${issueName(job)}**${job.file === undefined ? "" : ` (${job.file})`}`;
+  const name = `**${plainIssue(job)}** in ${job.repo}${job.file === undefined ? "" : ` (\`${packagePath(job.file)}\`)`}`;
   const rounds = job.rounds === undefined ? "" : ` after ${plural(job.rounds, "round")}`;
   if (job.result === "rejected by gate") {
     const failing = job.gates.at(-1)?.failing ?? [];
@@ -153,7 +156,7 @@ function mistakes(facts: NightFacts, tz: string): Mistake[] {
   const twice = facts.restarts.flatMap((restart) =>
     restart.jobs
       .filter((j) => j.repeated.length > 0)
-      .map((j) => plain(`After the restart at ${formatClock(restart.upAt, tz)}, ${j.repeated.join(", ")} of ${jobName(facts, j.jobId)} ran twice.`)),
+      .map((j) => plain(`After the restart at ${formatClock(restart.upAt, tz)}, ${j.repeated.join(", ")} of ${plainJobName(facts, j.jobId)} ran twice.`)),
   );
   return [
     ...repeated,
@@ -164,16 +167,27 @@ function mistakes(facts: NightFacts, tz: string): Mistake[] {
   ];
 }
 
+const SEE_CARD = "The error text is in its incident card.";
+
 function failureIncident(facts: NightFacts, group: readonly RunFailure[]): Incident {
   const lostRuns = group.filter((f) => f.lostRun).length;
   const [first] = group;
   const max = facts.budget?.max ?? 0;
-  const cost = lostRuns === 0 || max === 0 ? "" : ` That used ${percent(lostRuns, max)} of the ${max}-run budget.`;
-  const title =
-    group.length === 1
-      ? `${jobName(facts, first?.jobId ?? "").replace(/^the/, "The").replace(/^job/, "Job")} failed`
-      : `${lostRuns === group.length ? `${lostRuns} Tirion runs` : `${group.length} steps`} failed with the same error`;
-  return { kind: "failure", title, text: `${first?.cause ?? ""}.${cost}`, ...spanOf(group), count: group.length, lostRuns };
+  const cost = lostRuns === 0 || max === 0 ? undefined : `That used ${percent(lostRuns, max)} of the ${max}-run budget.`;
+  const cause = plainCause(first?.cause ?? "");
+  const eachOnce = new Set(group.map((f) => f.jobId)).size === group.length;
+  const name = plainJobName(facts, first?.jobId ?? "");
+  const what = group.length === 1 ? `${name.charAt(0).toUpperCase()}${name.slice(1)}` : `${group.length} ${eachOnce && group.every((f) => isFixJob(f.jobId)) ? "fixes" : "steps"}`;
+  const same = group.length === 1 ? "" : " (same error each time)";
+  return {
+    kind: "failure",
+    title: `${what} failed${cause === undefined ? "" : `: ${cause}`}${same}`,
+    text: [cost, cause === undefined || cost === undefined ? SEE_CARD : undefined].filter((t) => t !== undefined).join(" "),
+    ...spanOf(group),
+    count: group.length,
+    lostRuns,
+    ...(first === undefined ? {} : { rawError: first.error }),
+  };
 }
 
 function timeoutIncident(facts: NightFacts, actions: readonly HumanAction[], tz: string): Incident[] {
@@ -181,14 +195,16 @@ function timeoutIncident(facts: NightFacts, actions: readonly HumanAction[], tz:
   if (jobs.length === 0) return [];
   const ends = jobs.flatMap((j) => j.gates.filter((g) => g.status === "TIMEOUT").map((g) => g.at));
   const starts = jobs.flatMap((j) => (j.prOpenedAt === undefined ? [] : [j.prOpenedAt]));
-  const restart = actions.find((a) => jobs.every((j) => j.prNumber !== undefined && prNumbersIn(a.affects).has(j.prNumber)));
-  const note = restart === undefined ? "" : ` A human stepped in on these PRs at ${formatClock(Date.parse(restart.at), tz)}, see "What a human did".`;
+  // The first thing a human did about these PRs says best what was wrong; later entries are follow-ups.
+  const firstOpened = Math.min(...starts);
+  const action = actions.find((a) => Date.parse(a.at) >= firstOpened && jobs.every((j) => affectsPr(a, j)));
+  const note = action === undefined ? "" : ` Likely cause (from "What a human did", ${formatClock(Date.parse(action.at), tz)}): ${action.what}.`;
   return [
     {
       kind: "gate timeout",
       title: `SonarQube gave no verdict in time on ${plural(jobs.length, "PR")}`,
       text: `${prSpan(jobs)}. ${jobs.length === 1 ? "It is open, but unchecked" : "They are open, but unchecked"}.${note}`,
-      from: starts.length === 0 ? undefined : Math.min(...starts),
+      from: starts.length === 0 ? undefined : firstOpened,
       to: ends.length === 0 ? undefined : Math.max(...ends),
       count: jobs.length,
       lostRuns: 0,
@@ -230,7 +246,7 @@ function restartIncident(facts: NightFacts): Incident[] {
   else if (job !== undefined) {
     const from = job.resumedStep === undefined ? "" : ` from step ${job.resumedStep.index} of ${job.resumedStep.count}`;
     const twice = job.repeated.length === 0 ? ", nothing done twice" : `; ${job.repeated.join(", ")} ran twice`;
-    text = `I picked up ${jobName(facts, job.jobId)} again${from}${twice}${rest.length === 0 ? "" : ` (plus ${plural(rest.length, "other job")})`}.`;
+    text = `I picked up ${plainJobName(facts, job.jobId)} again${from}${twice}${rest.length === 0 ? "" : ` (plus ${plural(rest.length, "other job")})`}.`;
   }
   return [
     {
@@ -266,15 +282,16 @@ function holdIncidents(facts: NightFacts): Incident[] {
   }));
 }
 
-function endIncidents({ ending, end, endError, unreadable, fixJobs }: NightFacts): Incident[] {
+function endIncidents(facts: NightFacts): Incident[] {
+  const { ending, end, endError, unreadable, fixJobs } = facts;
   const at = { from: end, to: end, count: 1, lostRuns: 0 };
   const found: Incident[] = [];
   const vanished = fixJobs.filter((j) => j.tried && [j.result, j.waiting, j.notFinished, j.error].every((v) => v === undefined));
   if (vanished.length > 0) {
-    const names = list(vanished.map(issueName), 3, (n) => `and ${n} more`).join(", ");
+    const names = list(vanished.map((j) => plainJobName(facts, j.jobId)), 3, (n) => `and ${n} more`).join(", ");
     found.push({ kind: "failure", title: `${plural(vanished.length, "fix", "fixes")} started but never finished`, text: `The log doesn't say why: ${names}.`, from: undefined, to: undefined, count: vanished.length, lostRuns: 0 });
   }
-  if (ending === "error") found.push({ kind: "worker error", title: "I stopped on an error", text: `${endError ?? "no message"}.`, ...at });
+  if (ending === "error") found.push({ kind: "worker error", title: "I stopped on an error", text: SEE_CARD, ...at, rawError: endError ?? "no message" });
   if (ending === "no sign-off") {
     found.push({ kind: "no sign-off", title: "My log stops without a sign-off", text: "I was probably killed and not restarted, so anything after that is missing.", ...at });
   }

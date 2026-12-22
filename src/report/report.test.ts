@@ -89,14 +89,14 @@ describe("a good night", () => {
     expect(glance(r.main).filter((l) => l.startsWith("- "))).toEqual([
       "- On shift 01:00–02:58 (1h 58m), times are UTC. Used 3 of 20 Tirion runs.",
       "- **2** PRs opened · **0** your call · **0** runs lost",
-      expect.stringMatching(/^- \*\*Look first:\*\* \[PR #\d\]\(https:/),
+      "- **Look first:** [PR #3](https://github.com/acme/api/pull/3) · Using http protocol is insecure, in `src/auth.ts:12`. High risk by path: sign-in and keys.",
     ]);
     expect(r.details).toContain("- 01:00: checked SonarQube for shop: 12 open issues, picked the top 1.\n- 01:01: checked SonarQube for api: 4 open issues, picked the top 1.");
     expect(r.details).toContain("- 02:41: SonarQube rejected my fix for typescript:S5332 in api. I repaired it on round 2.");
     for (const hidden of ["## What I got wrong", AROUND, "## What a human did", "## Needs you", "## For you to decide"]) expect(r.main).not.toContain(hidden);
     expect(section(r.main, "## Ready to review (2)")).toEqual([
-      expect.stringMatching(/^- \[PR #3\]\(https:\/\/github.com\/acme\/api\/pull\/3\) · typescript:S5332 in api · .*\*\*high risk: sign-in and keys\*\*$/),
-      expect.stringContaining("[PR #7](https://github.com/acme/shop/pull/7) · typescript:S2259 in shop"),
+      "- Using http protocol is insecure · [PR #3](https://github.com/acme/api/pull/3) · api `src/auth.ts:12` · **high risk: sign-in and keys**",
+      '- TypeError can be thrown as "item" might be null here · [PR #7](https://github.com/acme/shop/pull/7) · shop `src/cart.ts:88`',
     ]);
     expect(r.markdown).not.toMatch(/\bfixed\b/);
     expect(r.details).toContain("| api | typescript:S5332: Using http protocol is insecure. Use https instead. | 2 | ERROR → OK | ready to review | [PR #3](https://github.com/acme/api/pull/3) |");
@@ -112,7 +112,7 @@ describe("a good night", () => {
 });
 
 describe("decisions for a human", () => {
-  it("lists one row each, with the agent's own words in the details and marked", () => {
+  it("lists one row each with the start of the reason, and the whole of it in the details, both marked", () => {
     const lines = Array.from({ length: 7 }, (_, i) => ({
       kind: "step" as const,
       at: "2026-12-20T02:00:00.000Z",
@@ -124,13 +124,13 @@ describe("decisions for a human", () => {
       sessionId: null,
       prNumber: null,
       gateStatus: null,
-      data: { repo: "shop", rule: `ts:S${i}`, needs_human: { reason: `why ${i}.`, options: ["a"] } },
+      data: { repo: "shop", rule: `ts:S${i}`, needs_human: { reason: `why ${i}. And more.`, options: ["a"] } },
     }));
     const r = renderReport(nightFacts(lines), { timeZone: "UTC", now: NOW });
     expect(section(r.main, "## For you to decide (7)")).toHaveLength(7);
     expect(r.main).toContain('**Look first:** the 7 questions under "For you to decide".');
-    expect(r.main).not.toContain("why 6");
-    expect(r.details).toContain("- **ts:S6 in shop**: why 6. Options: (1) a _(AI-written)_ No PR.");
+    expect(r.main).toContain("- **SonarQube issue ts:S6** · no PR · why 6. _(AI-written)_\n");
+    expect(r.details).toContain("- **ts:S6 in shop**: why 6. And more. Options: (1) a _(AI-written)_ No PR.");
   });
 });
 
@@ -160,7 +160,7 @@ describe("a night with a kill and a restart", () => {
     );
     // the torn line is admitted, not hidden; neither is my own mistake
     expect(section(r.main, AROUND)).toEqual([
-      "- **I was killed and started again**, 01:12–01:13: I picked up the fix for typescript:S2259 in shop again from step 3 of 14, nothing done twice.",
+      '- **I was killed and started again**, 01:12–01:13: I picked up the fix for "TypeError can be thrown as "item" might be null here" in shop again from step 3 of 14, nothing done twice.',
       "- **1 line of my log couldn't be read**: Probably cut off by a kill, so this report may miss something.",
     ]);
     expect(r.main).not.toContain("## What I got wrong");
@@ -175,7 +175,7 @@ describe("a night with a kill and a restart", () => {
     const lines: RunLogLine[] = [start("2026-12-20T01:00:00Z", []), step("2026-12-20T01:01:00Z", "test-0"), start("2026-12-20T01:02:00Z", ["sonar-fix:shop:K"]), step("2026-12-20T01:03:00Z", "test-0")];
     const r = renderReport(nightFacts(lines), { timeZone: "UTC", now: NOW });
     expect(r.details).toContain("- 01:01: I was killed. 01:02: picked up the fix for K in shop again from step 3 of 14; test-0 ran twice.");
-    expect(section(r.main, "## What I got wrong")).toContain("- After the restart at 01:02, test-0 of the fix for K in shop ran twice.");
+    expect(section(r.main, "## What I got wrong")).toContain("- After the restart at 01:02, test-0 of the fix for SonarQube issue K in shop ran twice.");
     // the log stops without a sign-off, and the report says so
     expect(section(r.main, AROUND)).toContain("- **My log stops without a sign-off**, 01:03: I was probably killed and not restarted, so anything after that is missing.");
     expect(section(r.main, "## Needs you")).toContain("- Check whether the worker is still running: it never signed off.");
@@ -188,14 +188,16 @@ describe("a night where everything failed", () => {
     expect(r.main).toContain("**A rough night.** I tried");
     expect(r.main).toContain("0 PRs are ready to review.");
     expect(section(r.main, "## What I got wrong")).toEqual([
-      "- **typescript:S2259 in shop** (src/cart.ts:88): SonarQube still rejected it after 3 rounds (new_coverage 52.0 (LT 80)). I closed [PR #4](https://github.com/acme/shop/pull/4) and kept the branch.",
-      "- **typescript:S3776 in shop** (src/cart.ts:40): the tests still failed after 3 rounds, so I never opened a PR.",
+      "- **TypeError can be thrown as \"item\" might be null here** in shop (`src/cart.ts:88`): SonarQube still rejected it after 3 rounds (new_coverage 52.0 (LT 80)). I closed [PR #4](https://github.com/acme/shop/pull/4) and kept the branch.",
+      "- **Refactor this function to reduce its Cognitive Complexity from 38 to the 15 allowed** in shop (`src/cart.ts:40`): the tests still failed after 3 rounds, so I never opened a PR.",
     ]);
     // what the outside world did to me is not my mistake
     expect(section(r.main, AROUND)).toEqual([
-      expect.stringMatching(/^- \*\*The fix for AY-4 in shop failed\*\*, .*: git fetch failed \(exit 128\): fatal: could not read Username for 'https:\/\/github.com'\.$/),
+      expect.stringMatching(/^- \*\*The fix for SonarQube issue AY-4 in shop failed: I couldn't sign in to git\*\*, .*: The error text is in its incident card\.$/),
       expect.stringMatching(/^- \*\*SonarQube gave no verdict in time on 1 PR\*\*, .*: #5\. It is open, but unchecked\.$/),
     ]);
+    expect(r.main).not.toContain("exit 128");
+    expect(r.details).toContain("- Error text: `git fetch failed (exit 128): fatal: could not read Username for 'https://github.com'`");
     const timedOut = r.json.facts.fixJobs.flatMap((j) => j.gates).filter((g) => g.status === "TIMEOUT");
     expect(timedOut.map((g) => g.newIssues)).toEqual([null]);
     expect(section(r.main, "## Needs you")).toEqual([
@@ -227,10 +229,12 @@ describe("a night where everything failed", () => {
     const lines = [failed(0, "fix-0: no answer after 13s · try again"), failed(1, "fix-1: no answer after 21s"), failed(2, "git failed (exit 1)"), failed(3, "git failed (exit 128)")];
     const r = renderReport(nightFacts(lines), { timeZone: "UTC", now: NOW });
     expect(section(r.main, AROUND)).toEqual([
-      "- **2 steps failed with the same error**, 01:00–01:01: no answer after ….",
-      "- **The fix for K2 in shop failed**, 01:02: git failed (exit 1).",
-      "- **The fix for K3 in shop failed**, 01:03: git failed (exit 128).",
+      "- **2 fixes failed (same error each time)**, 01:00–01:01: The error text is in its incident card.",
+      "- **The fix for SonarQube issue K2 in shop failed**, 01:02: The error text is in its incident card.",
+      "- **The fix for SonarQube issue K3 in shop failed**, 01:03: The error text is in its incident card.",
     ]);
+    expect(r.details).toContain("- Error text (the first one): `fix-0: no answer after 13s · try again`");
+    expect(r.details).toContain("- Error text: `git failed (exit 128)`");
   });
 });
 
@@ -359,7 +363,8 @@ describe("selecting a night", () => {
       { kind: "worker-end", at: "2026-12-20T01:30:00Z", workerId: "w", ok: false, budgetUsed: 0, budgetMax: 1, error: "queue file corrupt" },
     ];
     const r = renderReport(nightFacts(lines), { timeZone: "UTC", now: NOW });
-    expect(section(r.main, AROUND)).toEqual(["- **I stopped on an error**, 01:30: queue file corrupt."]);
+    expect(section(r.main, AROUND)).toEqual(["- **I stopped on an error**, 01:30: The error text is in its incident card."]);
+    expect(r.details).toContain("- Error text: `queue file corrupt`");
   });
 
   it("reads a log written before `kind` existed and counts junk lines", () => {

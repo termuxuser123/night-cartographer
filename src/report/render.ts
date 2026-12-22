@@ -1,6 +1,7 @@
 import { claimDecisionItems, factText } from "../map/facts.js";
 import { isMapJob, isSweepJob, type FixJob, type NightFacts } from "./facts.js";
 import { helpedBy, recordedAfter, type HumanAction, type HumanActionsFile } from "./human-actions.js";
+import { firstSentence, packagePath, plainIssue, shorten } from "./plain.js";
 import { byRisk, highRisk, sameFile } from "./risk.js";
 import { failedJobs, incidentLine, isGreen, isUnchecked, summarize, type Incident, type NightSummary } from "./summary.js";
 import { AI_WRITTEN, formatClock, formatDay, formatDuration, issueName, list, percent, plural, prRef, prSpan } from "./text.js";
@@ -40,7 +41,7 @@ export interface MorningReport {
   readonly markdown: string;
 }
 
-/** At most this many of my mistakes, or PR links, before the rest moves to the details. */
+/** At most this many of my mistakes, PR links or PRs to review before the rest moves to the details. */
 export const MAX_LIST = 5;
 
 const DAY_MS = 24 * 3_600_000;
@@ -51,8 +52,12 @@ export function morningDate(facts: NightFacts, options: Pick<RenderOptions, "tim
   return formatDay(facts.end ?? options.now, options.timeZone);
 }
 
-/** The last two parts of a path: enough to know the file, short enough for a row. */
-const fileTag = (job: FixJob): string => (job.file === undefined ? "" : ` · \`${job.file.split("/").slice(-2).join("/")}\``);
+/** Where the issue is: the path from its package on, after the repo's name when the night had several repos. */
+function whereTag(job: FixJob, facts: NightFacts): string {
+  const repo = new Set(facts.fixJobs.map((j) => j.repo)).size > 1 ? [job.repo] : [];
+  const parts = [...repo, ...(job.file === undefined ? [] : [`\`${packagePath(job.file)}\``])];
+  return parts.length === 0 ? "" : ` · ${parts.join(" ")}`;
+}
 
 const bulleted = (items: readonly string[]): string[] => items.map((item) => `- ${item}`);
 
@@ -77,7 +82,11 @@ function numbersLine({ counts }: NightSummary, facts: NightFacts): string[] {
 }
 
 function lookFirstLine({ lookFirst, counts }: NightSummary): string[] {
-  if (lookFirst !== undefined) return [`**Look first:** ${prRef(lookFirst.job)}${fileTag(lookFirst.job)}, ${lookFirst.why}.`];
+  if (lookFirst !== undefined) {
+    const { job, why } = lookFirst;
+    const where = job.file === undefined ? "" : `, in \`${packagePath(job.file)}\``;
+    return [`**Look first:** ${prRef(job)} · ${plainIssue(job)}${where}. ${why.charAt(0).toUpperCase()}${why.slice(1)}.`];
+  }
   return counts.yourCall === 0 ? [] : [`**Look first:** the ${plural(counts.yourCall, "question")} under "For you to decide".`];
 }
 
@@ -107,12 +116,16 @@ function humanRows({ actions }: NightSummary, file: HumanActionsFile | undefined
 
 const decisionJobs = (facts: NightFacts): FixJob[] => facts.fixJobs.filter((j) => j.decision !== undefined);
 
+const MAX_REASON = 100;
+
 const decisionRows = (facts: NightFacts): string[] =>
-  decisionJobs(facts).map((job) => `**${issueName(job)}**${fileTag(job)} · ${job.prNumber === undefined ? "no PR" : `I closed ${prRef(job)}`}`);
+  decisionJobs(facts).map((job) => {
+    const pr = job.prNumber === undefined ? "no PR" : `I closed ${prRef(job)}`;
+    return `**${plainIssue(job)}**${whereTag(job, facts)} · ${pr} · ${shorten(firstSentence(job.decision?.reason ?? ""), MAX_REASON)} ${AI_WRITTEN}`;
+  });
 
 function readyRows(facts: NightFacts, actions: readonly HumanAction[]): string[] {
   const open = facts.fixJobs.filter((j) => isGreen(j) || isUnchecked(j));
-  const manyRepos = new Set(facts.fixJobs.map((j) => j.repo)).size > 1;
   return byRisk(facts.fixJobs.filter(isGreen)).map((job) => {
     const risk = highRisk(job);
     const same = sameFile(job, open);
@@ -121,14 +134,22 @@ function readyRows(facts: NightFacts, actions: readonly HumanAction[]): string[]
       ...(same.length === 0 ? [] : [`same file as ${prSpan(same)}`]),
       ...(helpedBy(job, actions) === undefined ? [] : ["green after a human stepped in"]),
     ];
-    return `${prRef(job)} · ${manyRepos ? issueName(job) : (job.rule ?? job.issueKey)}${fileTag(job)}${badges.map((b) => ` · ${b}`).join("")}`;
+    return `${plainIssue(job)} · ${prRef(job)}${whereTag(job, facts)}${badges.map((b) => ` · ${b}`).join("")}`;
   });
+}
+
+const restTitle = (n: number): string => `Ready to review: the other ${n}`;
+
+/** The riskiest rows, then where the rest is and how many of those are high risk too. */
+function topReady(facts: NightFacts, ready: readonly string[]): string[] {
+  const highInRest = byRisk(facts.fixJobs.filter(isGreen)).slice(MAX_LIST).filter((j) => highRisk(j) !== undefined).length;
+  return list(ready, MAX_LIST, (n) => `…and ${n} more${highInRest === 0 ? "" : `, ${highInRest} of them high risk,`} under "${restTitle(n)}" below.`);
 }
 
 function readyIntro({ counts }: NightSummary, facts: NightFacts, actions: readonly HumanAction[]): string {
   const helped = facts.fixJobs.filter((j) => helpedBy(j, actions) !== undefined);
   const split = helped.length === 0 ? "" : `: ${counts.greenUnaided} without help, ${counts.greenAfterHuman} after a human stepped in (${prSpan(helped)})`;
-  return `${plural(counts.greenGates, "green gate")}${split}. I never merge.`;
+  return `${plural(counts.greenGates, "green gate")}${split}. I never merge. Each row starts with what SonarQube said, riskiest first.`;
 }
 
 function prRefs(jobs: readonly FixJob[]): string {
@@ -182,7 +203,10 @@ function decisionDetails(facts: NightFacts): string[] {
   });
 }
 
-function incidentCard({ from, to, count, lostRuns, title, text }: Incident, facts: NightFacts, tz: string): string[] {
+/** Text shown exactly as logged, on one line. */
+const code = (text: string): string => `\`${text.replace(/\s+/g, " ").trim().replaceAll("`", "'")}\``;
+
+function incidentCard({ from, to, count, lostRuns, title, text, rawError }: Incident, facts: NightFacts, tz: string): string[] {
   const max = facts.budget?.max ?? 0;
   return [
     `**${title}**`,
@@ -190,7 +214,7 @@ function incidentCard({ from, to, count, lostRuns, title, text }: Incident, fact
     ...(from === undefined ? [] : [`- Start: ${formatClock(from, tz)}`, `- End: ${formatClock(to ?? from, tz)}`]),
     `- Count: ${count}`,
     ...(lostRuns === 0 || max === 0 ? [] : [`- Share of the budget: ${percent(lostRuns, max)} (${lostRuns} of ${max} runs)`]),
-    `- What happened: ${text}`,
+    ...(rawError === undefined ? [`- What happened: ${text}`] : [`- Error text${count === 1 ? "" : " (the first one)"}: ${code(rawError)}`]),
     "",
   ];
 }
@@ -282,7 +306,9 @@ function details(facts: NightFacts, summary: NightSummary, options: RenderOption
   const docs = claimDecisionItems(facts.claims).map((d) => (d.aiWritten ? `${d.text} ${AI_WRITTEN}` : d.text));
   const stories = facts.fixJobs.flatMap((j) => (j.gateStory === undefined ? [] : [`**${issueName(j)}** (${prRef(j)}): ${j.gateStory}.`]));
   const events = timeline(facts, tz).map((e) => e.text);
+  const rest = readyRows(facts, summary.actions).slice(MAX_LIST);
   return [
+    ...block(restTitle(rest.length), bulleted(rest)),
     ...(mistakes.length > MAX_LIST ? block(`${ALL_MISTAKES} (${mistakes.length})`, bulleted(mistakes)) : []),
     ...block(`Incident cards (${summary.incidents.length})`, summary.incidents.flatMap((i) => incidentCard(i, facts, tz))),
     ...block(`What a human did: evidence (${summary.actions.length})`, humanDetails(summary, facts, tz)),
@@ -316,7 +342,7 @@ export function renderReport(facts: NightFacts, options: RenderOptions): Morning
     ...section(`For you to decide (${decisions.length})`, decisions),
     ...section("Needs you", needs),
     ...section("Docs and code that disagree", docs),
-    ...section(`Ready to review (${ready.length})`, ready, readyIntro(summary, facts, summary.actions)),
+    ...section(`Ready to review (${ready.length})`, topReady(facts, ready), readyIntro(summary, facts, summary.actions)),
     ...(nothing ? ["Nothing needs you this morning. The coffee's all yours.", ""] : []),
     ...receiptLine(options),
     "— your night shift",

@@ -28,6 +28,11 @@ const rows = (heading: string): string[] => {
   return (rest.split("\n## ")[0] ?? "").split("\n").filter((l) => l.startsWith("- "));
 };
 
+const otherReady = (): string[] => {
+  const [, rest = ""] = r.details.split("<summary>Ready to review: the other 17</summary>");
+  return (rest.split("</details>")[0] ?? "").split("\n").filter((l) => l.startsWith("- "));
+};
+
 describe("the report of 22 December", () => {
   it("has the counts of that night", () => {
     expect(r.json.summary.counts).toEqual({
@@ -54,7 +59,7 @@ describe("the report of 22 December", () => {
         "",
         "- On shift 05:44–13:44 (8h 00m), times are Asia/Kolkata. Used 80 of 80 Tirion runs.",
         "- **37** PRs opened · **5** your call · **38** runs lost (47.5% of the budget)",
-        "- **Look first:** [PR #52](https://github.com/antonyjoseph2111/actual/pull/52) · `src/migrations.ts:26`, high risk by path: database migrations.",
+        "- **Look first:** [PR #52](https://github.com/antonyjoseph2111/actual/pull/52) · Use localeCompare when sorting text, in `sync-server/src/migrations.ts:26`. High risk by path: database migrations.",
         "",
       ].join("\n"),
     );
@@ -75,22 +80,47 @@ describe("the report of 22 December", () => {
       ["gate timeout", 15, null, "00:29", "03:13"],
       ["budget", 1, null, "06:30", "08:14"],
     ]);
-    expect(rows("What went wrong around me")).toHaveLength(3);
     expect(r.details).toContain("- Share of the budget: 47.5% (38 of 80 runs)");
+  });
+
+  it("says the incidents in plain words, with the raw error only in the details", () => {
+    expect(rows("What went wrong around me")).toEqual([
+      "- **38 fixes failed: Claude stopped answering partway through (same error each time)**, 10:50–12:00: That used 47.5% of the 80-run budget.",
+      '- **SonarQube gave no verdict in time on 15 PRs**, 05:59–08:43: #36–#50. They are open, but unchecked. Likely cause (from "What a human did", 08:30): Re-enabled GitHub Actions on the fork after GitHub auto-disabled it (between 08:28 and 08:32 IST).',
+      "- **The run budget ran out**, 12:00–13:44: 80 of 80 Tirion runs were used, so 20 fixes had to wait and I started no new ones.",
+    ]);
+    expect(r.main).not.toContain("provider stream failed");
+    expect(r.details).toContain("- Error text (the first one): `fix-0: tirion exited 1: provider stream failed: Claude Code stopped before it answered");
+    expect(unaided.main).not.toContain("Likely cause");
+  });
+
+  it("leads rows with plain words and the package, and keeps rule IDs in the details", () => {
+    expect(r.main).not.toMatch(/(?:typescript|tssecurity):S\d+/);
+    expect(r.details).toContain("| actual | typescript:S2871: ");
+    expect(rows("Ready to review (22)")[0]).toBe(
+      "- Use localeCompare when sorting text · [PR #52](https://github.com/antonyjoseph2111/actual/pull/52) · `sync-server/src/migrations.ts:26` · **high risk: database migrations** · green after a human stepped in",
+    );
+    const decisions = rows("For you to decide (5)");
+    expect(decisions[0]).toBe("- **User input is written to the log unchecked** · `sync-server/src/app-cors-proxy.ts:80` · no PR · False positive. _(AI-written)_");
+    for (const row of decisions) expect(/ · no PR · (.*) _\(AI-written\)_$/.exec(row)?.[1]?.length ?? Infinity).toBeLessThanOrEqual(100);
   });
 
   it("annotates PRs #51-#53 from the human's file without changing what the agents did", () => {
     expect(rows("What a human did")).toHaveLength(2);
     expect(rows("What a human did").every((l) => l.endsWith("_(recorded after the fact)_"))).toBe(true);
     expect(r.json.humanActions?.actions.map((a) => a.greenAfter)).toEqual([[], [51, 52, 53]]);
-    expect(rows("Ready to review").filter((l) => l.includes("after a human stepped in")).map((l) => /#\d+/.exec(l)?.[0]).sort()).toEqual(["#51", "#52", "#53"]);
+    expect([...rows("Ready to review"), ...otherReady()].filter((l) => l.includes("after a human stepped in")).map((l) => /#\d+/.exec(l)?.[0]).sort()).toEqual(["#51", "#52", "#53"]);
     expect(r.main).toContain("22 green gates: 19 without help, 3 after a human stepped in (#51–#53).");
     expect(r.json.facts).toEqual(unaided.json.facts);
     expect(unaided.main).not.toContain("What a human did");
   });
 
   it("has lists as long as their counts say", () => {
-    expect(rows("Ready to review (22)")).toHaveLength(22);
+    // five rows, the line that says where the rest is, and the rest
+    expect(rows("Ready to review (22)")).toHaveLength(6);
+    expect(rows("Ready to review (22)")[5]).toBe('- …and 17 more, 2 of them high risk, under "Ready to review: the other 17" below.');
+    expect(otherReady()).toHaveLength(17);
+    expect(otherReady().filter((l) => l.includes("**high risk"))).toHaveLength(2);
     expect(rows("For you to decide (5)")).toHaveLength(5);
     const [, docs = ""] = r.details.split("<summary>Docs and code that disagree (5)</summary>");
     expect((docs.split("</details>")[0] ?? "").split("\n").filter((l) => l.startsWith("- "))).toHaveLength(5);

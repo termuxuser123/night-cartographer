@@ -2,6 +2,7 @@ import type { CheckedClaim } from "../map/claims.js";
 import type { ClaimFacts, RepoContradiction, WrongClaim } from "../map/facts.js";
 import type { FixJob, GateRound, Hold, LimitWait, NightFacts, OtherJob, Restart, Sweep, Fallback } from "./facts.js";
 import { actionsOfNight, helpedBy, recordedAfter, type HumanAction, type HumanActionsFile } from "./human-actions.js";
+import { plainIssue } from "./plain.js";
 import type { LogChain } from "./render.js";
 import { summarize, type IncidentKind, type Mistake } from "./summary.js";
 
@@ -199,6 +200,8 @@ export interface MorningReportIncidentJson {
   readonly count: number;
   readonly lostRuns: number;
   readonly budgetPercent: number | null;
+  /** The first error as the log has it; `title` and `text` say it in plain words. */
+  readonly rawError: string | null;
 }
 
 export interface MorningReportSummaryJson {
@@ -217,7 +220,7 @@ export interface MorningReportSummaryJson {
     readonly lostBudgetPercent: number | null;
     readonly waiting: number;
   };
-  readonly lookFirst: { readonly prNumber: number | null; readonly prUrl: string | null; readonly why: string } | null;
+  readonly lookFirst: { readonly prNumber: number | null; readonly prUrl: string | null; readonly file: string | null; readonly issue: string; readonly why: string } | null;
   readonly mistakes: readonly Mistake[];
   readonly incidents: readonly MorningReportIncidentJson[];
 }
@@ -430,9 +433,9 @@ function serializeSummary(facts: NightFacts, { timeZone, humanActions }: Morning
     verdict,
     reason,
     counts: { ...counts, lostBudgetPercent: numOrNull(counts.lostBudgetPercent) },
-    lookFirst: lookFirst === undefined ? null : { prNumber: numOrNull(lookFirst.job.prNumber), prUrl: strOrNull(lookFirst.job.prUrl), why: lookFirst.why },
+    lookFirst: lookFirst === undefined ? null : { prNumber: numOrNull(lookFirst.job.prNumber), prUrl: strOrNull(lookFirst.job.prUrl), file: strOrNull(lookFirst.job.file), issue: plainIssue(lookFirst.job), why: lookFirst.why },
     mistakes: mistakes.map((m) => ({ ...m })),
-    incidents: incidents.map(({ kind, title, text, from, to, count, lostRuns }) => ({
+    incidents: incidents.map(({ kind, title, text, from, to, count, lostRuns, rawError }) => ({
       kind,
       title,
       text,
@@ -443,6 +446,7 @@ function serializeSummary(facts: NightFacts, { timeZone, humanActions }: Morning
       count,
       lostRuns,
       budgetPercent: lostRuns === 0 || max === 0 ? null : Number(((lostRuns / max) * 100).toFixed(1)),
+      rawError: strOrNull(rawError),
     })),
   };
 }

@@ -107,6 +107,8 @@ export interface RunFailure {
   readonly at: number;
   /** The error without what differs between identical failures; failures with one cause make one incident. */
   readonly cause: string;
+  /** The error as the log has it. */
+  readonly error: string;
   /** True when it used up a Tirion fix run and left nothing: a failed `fix-*` step. */
   readonly lostRun: boolean;
 }
@@ -454,11 +456,12 @@ function failureFacts(lines: readonly RunLogLine[]): RunFailure[] {
       startedAt: startedAt(s),
       at: time(s.at),
       cause: failureCause(s.error ?? "no reason recorded"),
+      error: s.error ?? "no reason recorded",
       lostRun: isFixJob(s.jobId) && s.step.startsWith("fix-"),
     })),
     ...lines.flatMap((l) =>
       l.kind === "job-outcome" && l.outcome === "failed" && !seen.has(l.jobId)
-        ? [{ jobId: l.jobId, startedAt: time(l.at), at: time(l.at), cause: failureCause(l.reason ?? "no reason recorded"), lostRun: false }]
+        ? [{ jobId: l.jobId, startedAt: time(l.at), at: time(l.at), cause: failureCause(l.reason ?? "no reason recorded"), error: l.reason ?? "no reason recorded", lostRun: false }]
         : [],
     ),
   ];

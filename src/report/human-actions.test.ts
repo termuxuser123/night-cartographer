@@ -6,7 +6,8 @@ import { appendRunLog } from "../gatekeeper/run-log.js";
 import { runLogPath } from "../gatekeeper/sonar-fix.js";
 import { tempDir } from "../test-helpers.js";
 import { generateReport } from "./generate.js";
-import { HUMAN_ACTIONS_PATH, actionsOfNight, parseHumanActions, prNumbersIn, readHumanActions, recordedAfter, type HumanAction } from "./human-actions.js";
+import type { FixJob } from "./facts.js";
+import { HUMAN_ACTIONS_PATH, actionsOfNight, affectsPr, parseHumanActions, prNumbersIn, readHumanActions, recordedAfter, type HumanAction } from "./human-actions.js";
 
 const action: HumanAction = {
   at: "2026-12-20T02:00:00Z",
@@ -41,6 +42,19 @@ describe("reading human actions", () => {
   it("finds PR numbers in ranges and lists", () => {
     expect([...prNumbersIn("PRs #3-#5, #7 and #9–10")]).toEqual([3, 4, 5, 7, 9, 10]);
     expect(prNumbersIn("CI on acme/shop").size).toBe(0);
+  });
+
+  it("matches an action to a PR by number, or by repo when it names no PR", () => {
+    const job: FixJob = {
+      jobId: "a", repo: "shop", issueKey: "a", rule: undefined, message: undefined, file: undefined, tried: true, prNumber: 4, prUrl: "https://github.com/acme/shop/pull/4",
+      rounds: 1, result: "gate timeout", gates: [], error: undefined, waiting: undefined,
+    };
+    const affects = (text: string): boolean => affectsPr({ ...action, affects: text }, job);
+    expect(affects("PRs #3-#5")).toBe(true);
+    expect(affects("CI on acme/shop.")).toBe(true);
+    expect(affects("CI on acme/shop-two")).toBe(false);
+    expect(affects("PR #9 on acme/shop")).toBe(false);
+    expect(affectsPr({ ...action, affects: "CI on acme/shop" }, { ...job, prUrl: undefined })).toBe(false);
   });
 
   it("keeps to the night, and knows what was written down late", () => {
