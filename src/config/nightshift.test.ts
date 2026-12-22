@@ -282,7 +282,7 @@ describe("normalizePathPrefix", () => {
 describe("loadNightshiftConfig", () => {
   it("the repo's nightshift.yaml holds the documented models, limits, and actual monorepo config", () => {
     const cfg = loadNightshiftConfig(REPO_CONFIG);
-    expect(cfg.models).toEqual(DEFAULT_CONFIG.models);
+    expect(cfg.models).toEqual({ ...DEFAULT_CONFIG.models, agents: { ...DEFAULT_CONFIG.models.agents, fixer: { profile: "claude-plan", model: "claude-sonnet-5-6" } } });
     expect(cfg.limits).toEqual(DEFAULT_CONFIG.limits);
     expect(cfg.sonarFix).toEqual({ ...DEFAULT_CONFIG.sonarFix, skipIssuesFile: join(dirname(REPO_CONFIG), "skip-issues.txt") });
     expect(DEFAULT_CONFIG.sonarFix.skipIssuesFile).toBeUndefined();
