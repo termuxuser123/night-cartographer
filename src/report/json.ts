@@ -185,6 +185,12 @@ export interface MorningReportFactsJson {
   readonly holds: readonly MorningReportHoldJson[];
   readonly otherJobs: readonly MorningReportOtherJobJson[];
   readonly claims: MorningReportClaimsJson;
+  readonly manifest: {
+    readonly nodeVersion: string;
+    readonly configHash: string | null;
+    readonly omegaVersion: string | null;
+    readonly repos: readonly { readonly name: string; readonly fork: string; readonly base: string }[];
+  } | null;
   readonly lines: number;
   readonly unreadable: number;
 }
@@ -245,6 +251,8 @@ export interface MorningReportJson {
   /** What people wrote down, kept apart from the agents' facts; `null` when there is no file. */
   readonly humanActions: MorningReportHumanActionsJson | null;
   readonly logChain: LogChain | null;
+  /** Final SHA-256 hash of `run-log.jsonl` when the report was generated, linking the report to the ledger. */
+  readonly runLogHash: string | null;
   readonly facts: MorningReportFactsJson;
 }
 
@@ -424,6 +432,7 @@ export interface MorningReportJsonOptions {
   readonly opener?: string;
   readonly humanActions?: HumanActionsFile;
   readonly logChain?: LogChain;
+  readonly runLogHash?: string;
 }
 
 function serializeSummary(facts: NightFacts, { timeZone, humanActions }: MorningReportJsonOptions): MorningReportSummaryJson {
@@ -475,6 +484,7 @@ export function toMorningReportJson(facts: NightFacts, options: MorningReportJso
     summary: serializeSummary(facts, options),
     humanActions: options.humanActions === undefined ? null : serializeHumanActions(options.humanActions, facts),
     logChain: options.logChain ?? null,
+    runLogHash: strOrNull(options.runLogHash),
     facts: {
       night: strOrNull(facts.night),
       start: numOrNull(facts.start),
@@ -496,6 +506,15 @@ export function toMorningReportJson(facts: NightFacts, options: MorningReportJso
       holds: facts.holds.map(serializeHold),
       otherJobs: facts.otherJobs.map(serializeOtherJob),
       claims: serializeClaims(facts.claims),
+      manifest:
+        facts.manifest === undefined
+          ? null
+          : {
+              nodeVersion: facts.manifest.nodeVersion,
+              configHash: facts.manifest.configHash,
+              omegaVersion: facts.manifest.omegaVersion,
+              repos: facts.manifest.repos.map((r) => ({ name: r.name, fork: r.fork, base: r.base })),
+            },
       lines: facts.lines,
       unreadable: facts.unreadable,
     },

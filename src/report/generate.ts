@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeModel, type ModelChoice } from "../config/nightshift.js";
-import { readRunLog, verifyRunLogChain } from "../gatekeeper/run-log.js";
+import { lastRunLogHash, readRunLog, verifyRunLogChain } from "../gatekeeper/run-log.js";
 import { runLogPath } from "../gatekeeper/sonar-fix.js";
 import { onboardingMarkdown } from "../map/facts.js";
 import { pidFilePath } from "../tirion/process-group.js";
@@ -173,15 +173,18 @@ function checkLogChain(path: string): LogChain {
 /** Reads the stored run log, writes the morning report (markdown + JSON), and posts its main part to Discord when configured. */
 export async function generateReport(options: GenerateOptions): Promise<GeneratedReport> {
   const log = options.log ?? (() => undefined);
-  const { lines, unreadable } = readRunLog(runLogPath(options.dataDir));
+  const logFile = runLogPath(options.dataDir);
+  const { lines, unreadable } = readRunLog(logFile);
+  const runLogHash = lastRunLogHash(logFile);
   const facts = nightFacts(lines, { unreadable, ...(options.night === undefined ? {} : { night: options.night }) });
   const opener = options.opener === undefined ? undefined : await options.opener(facts);
   const humanActions = options.humanActionsPath === undefined ? undefined : readHumanActions(options.humanActionsPath);
   const shared = {
     timeZone: options.timeZone,
     now: options.now,
-    logChain: checkLogChain(runLogPath(options.dataDir)),
+    logChain: checkLogChain(logFile),
     ...(humanActions === undefined ? {} : { humanActions }),
+    runLogHash,
     ...(opener === undefined ? {} : { opener }),
   };
   const report = renderReport(facts, shared);
