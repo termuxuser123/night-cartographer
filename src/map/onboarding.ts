@@ -27,7 +27,7 @@ const SECURITY = /auth|login|secur|secret|token|password|credential|cors|proxy|o
 /** A setting's home: next in line. */
 const CONFIG = /config/i;
 /** A code value that is an empty list: a default that turns something off or open. */
-const EMPTY_LIST = /^\s*\[\s*\]|empty list/i;
+const isEmptyList = (value: string): boolean => /^\s*\[\s*\]/.test(value) || /empty list/i.test(value);
 
 const isScript = (c: CheckedClaim): boolean => c.property === "script" && c.value !== "false";
 const isCode = (c: CheckedClaim): boolean => c.source !== "doc";
@@ -185,7 +185,7 @@ function surprises(rest: readonly RepoClaim[], multi: boolean): string[] {
  * default is an empty list; 1 when it is in a config file; 2 for the rest.
  */
 export function urgency({ b }: Pick<RepoContradiction, "b">): 0 | 1 | 2 {
-  if (SECURITY.test(`${b.file} ${b.subject}`) || (b.property === "default" && EMPTY_LIST.test(b.value))) return 0;
+  if (SECURITY.test(`${b.file} ${b.subject}`) || (b.property === "default" && isEmptyList(b.value))) return 0;
   return CONFIG.test(b.file) ? 1 : 2;
 }
 
@@ -207,8 +207,28 @@ function docsVsCode({ contradictions, brokenLinks }: ClaimFacts): string[] {
   ];
 }
 
+const REPOS_DIR = "/data/repos/";
+
+/** The index of the last `/data/repos/<name>/` in `token` past its first character; -1 when there is none. */
+function lastReposDir(token: string): number {
+  for (let at = token.lastIndexOf(REPOS_DIR); at > 0; at = token.lastIndexOf(REPOS_DIR, at - 1)) {
+    const nameStart = at + REPOS_DIR.length;
+    if (token.indexOf("/", nameStart) > nameStart) return at;
+  }
+  return -1;
+}
+
+/** Drops a machine path, from its first "/" through `/data/repos/<name>/`. A path with nothing before that "/data" is kept. */
+export function stripMachinePath(token: string): string {
+  const first = token.indexOf("/");
+  const at = lastReposDir(token);
+  if (first < 0 || at <= first) return token;
+  const nameStart = at + REPOS_DIR.length;
+  return token.slice(0, first) + token.slice(token.indexOf("/", nameStart) + 1);
+}
+
 /** Paths in a verifier's reason are the machine's, not the repo's. */
-const reasonOf = (c: CheckedClaim): string => flat(c.reason.replaceAll(/\/\S*\/data\/repos\/[^/\s]+\//g, ""), 200);
+const reasonOf = (c: CheckedClaim): string => flat(c.reason.replaceAll(/\S+/g, stripMachinePath), 200);
 
 function notVerified(unverified: readonly CheckedClaim[]): string[] {
   if (unverified.length === 0) return ["Nothing is unverified: every claim the Mapper made passed its checks."];

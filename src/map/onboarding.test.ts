@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CheckedClaim } from "./claims.js";
 import { NO_CLAIMS, type ClaimFacts, type RepoClaim, type RepoContradiction } from "./facts.js";
-import { claimLine, disagreement, onboardingMarkdown, orderedContradictions, urgency } from "./onboarding.js";
+import { claimLine, disagreement, onboardingMarkdown, orderedContradictions, stripMachinePath, urgency } from "./onboarding.js";
 
 const claim = (over: Partial<RepoClaim>): RepoClaim => ({
   subject: "x",
@@ -182,6 +182,12 @@ describe("onboardingMarkdown", () => {
       expect(order([node, dataDir, empty])).toEqual(["allowed", "ACTUAL_DATA_DIR", "node"]);
       expect(urgency(secret)).toBe(0);
       expect(urgency(empty)).toBe(0);
+      const bracket = (value: string) => urgency(pair({ subject: "s", property: "default", value: "x", file: "docs/c.md" }, { subject: "s", property: "default", value, file: "src/z.ts" }));
+      expect(bracket("[]")).toBe(0);
+      expect(bracket("  [ ]")).toBe(0);
+      expect(bracket("an Empty List")).toBe(0);
+      expect(bracket("x []")).toBe(2);
+      expect(bracket("[1]")).toBe(2);
       expect(urgency(dataDir)).toBe(1);
       expect(urgency(node)).toBe(2);
     });
@@ -370,6 +376,32 @@ describe("onboardingMarkdown", () => {
       expect(block).toContain("- lage · continues: yes (`AGENTS.md:52`). Not verified: the verifier was unsure");
       expect(block).not.toContain("/home/me");
       expect(block).toContain("</details>");
+    });
+
+    it("strips machine paths up to the repo directory, whatever else surrounds them", () => {
+      expect(stripMachinePath("/home/me/nightshift/data/repos/actual/node_modules/x.js")).toBe("node_modules/x.js");
+      expect(stripMachinePath("(/a/data/repos/r/b)")).toBe("(b)");
+      expect(stripMachinePath("file:/a/data/repos/r/b")).toBe("file:b");
+      expect(stripMachinePath("/a/data/repos/r/b/data/repos/s/c")).toBe("c");
+      expect(stripMachinePath("/a/data/repos/r/b/data/repos/s")).toBe("b/data/repos/s");
+      expect(stripMachinePath("/data/repos/r/b")).toBe("/data/repos/r/b");
+      expect(stripMachinePath("//data/repos/r/b")).toBe("b");
+      expect(stripMachinePath("/a/data/repos//b")).toBe("/a/data/repos//b");
+      expect(stripMachinePath("/a/data/repos/r")).toBe("/a/data/repos/r");
+      expect(stripMachinePath("data/repos/r/b")).toBe("data/repos/r/b");
+      expect(stripMachinePath("plain")).toBe("plain");
+    });
+
+    it("strips every path in a reason, and stays fast on a very long one", () => {
+      const text = onboardingMarkdown(facts({ unverified: [unverified({ reason: "/a/data/repos/r/x.js and /b/data/repos/s/y.js" })] }));
+      expect(section(text, 6)).toContain("Not verified: x.js and y.js");
+      const long = "/a".repeat(50_000) + "/data/repos/r/ok " + "/data/repos".repeat(20_000);
+      const start = Date.now();
+      expect(stripMachinePath("/a".repeat(100_000))).toBe("/a".repeat(100_000));
+      expect(stripMachinePath("/a/data/repos/r".repeat(20_000))).toBe("a/data/repos/r");
+      expect(stripMachinePath("/a/data/repos".repeat(20_000))).toBe("data/repos");
+      expect(onboardingMarkdown(facts({ unverified: [unverified({ reason: long })] }))).toContain("ok");
+      expect(Date.now() - start).toBeLessThan(1000);
     });
 
     it("cuts a very long reason", () => {
