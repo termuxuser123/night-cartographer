@@ -2,10 +2,29 @@ import { describe, expect, it } from "vitest";
 import { dec22, decision, humanAction, incident, quietNight, withSummary } from "./test-report.js";
 import type { Report } from "./report.js";
 import { ANY_NIGHT, BAD_NIGHT } from "./signoffs.js";
-import { ALL_MOODS, joinWords, MAX_STOPS, moodOf, tourOf } from "./tour.js";
+import { ALL_MOODS, joinWords, MAX_STOPS, moodOf, saysLostRuns, tally, tourOf } from "./tour.js";
 
 const says = (report: Report): string[] => tourOf(report).map((s) => s.say);
 const lineOn = (report: Report, on: string): string | undefined => tourOf(report).find((s) => s.on === on)?.say;
+
+describe("the counts line", () => {
+  it("keeps the lost runs by default, and leaves them out when asked", () => {
+    expect(tally(dec22())).toBe("37 PRs to review, 5 calls for you, and 38 runs lost to one error");
+    expect(tally(dec22(), true)).toBe("37 PRs to review, 5 calls for you");
+    const some = withSummary(quietNight(), { counts: { ...quietNight().summary.counts, prs: 1, yourCall: 0, lostRuns: 2 } });
+    expect(tally(some, true)).toBe("1 PR to review");
+    expect(tally(withSummary(quietNight(), { counts: { ...quietNight().summary.counts, prs: 0, yourCall: 0, lostRuns: 2 } }), true)).toBe("");
+  });
+
+  it("knows when the verdict line already says the lost runs", () => {
+    expect(saysLostRuns(dec22())).toBe(true);
+    const counts = { ...quietNight().summary.counts, lostRuns: 3 };
+    expect(saysLostRuns(withSummary(quietNight(), { counts, reason: "Three runs failed." }))).toBe(false);
+    expect(saysLostRuns(withSummary(quietNight(), { counts, reason: "1 run was lost." }))).toBe(false);
+    expect(saysLostRuns(withSummary(quietNight(), { counts: { ...counts, lostRuns: 1 }, reason: "1 run was lost." }))).toBe(true);
+    expect(saysLostRuns(withSummary(quietNight(), { counts: { ...counts, lostRuns: 0 }, reason: "0 runs." }))).toBe(false);
+  });
+});
 
 describe("the tour of 22 December", () => {
   it("says the facts of that night", () => {

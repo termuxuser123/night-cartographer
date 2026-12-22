@@ -103,10 +103,10 @@ export function startPage(doc: Document, { data, sfx, calm, random, seen }: Star
     seen.write();
     open();
   });
-  const pickUp = intro.querySelector<HTMLElement>("#pickup");
+  const runHandover = intro.querySelector<HTMLElement>("#run-handover");
   const skipToReport = intro.querySelector<HTMLElement>("#skip-report");
   if (controls === null) return true;
-  if (pickUp === null || skipToReport === null) {
+  if (runHandover === null || skipToReport === null) {
     controls.play();
     return true;
   }
@@ -121,7 +121,7 @@ export function startPage(doc: Document, { data, sfx, calm, random, seen }: Star
     leave();
     controls.skip();
   };
-  // Enter starts and Escape skips, but a focused link or button keeps its own Enter.
+  // The terminal waits at its prompt: Enter runs the command and Escape skips; other keys are ignored. A focused link or button keeps its own Enter.
   const onKey = (event: KeyboardEvent): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "Escape") {
@@ -132,9 +132,9 @@ export function startPage(doc: Document, { data, sfx, calm, random, seen }: Star
       begin();
     }
   };
-  pickUp.addEventListener("click", begin);
+  runHandover.addEventListener("click", begin);
   skipToReport.addEventListener("click", skip);
   doc.addEventListener("keydown", onKey, true);
-  pickUp.focus();
+  runHandover.focus();
   return true;
 }

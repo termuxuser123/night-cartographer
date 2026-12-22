@@ -3,7 +3,7 @@ import type { Report } from "./report.js";
 import type { Sound } from "./sound.js";
 import { isBadNight } from "./tour.js";
 
-/** Night terminal, sunrise, phone, desk. It waits on a start card; once played it takes under ten seconds, and any key or click skips it. */
+/** Night terminal, sunrise, phone, desk. It waits at the prompt for the visitor to run the command, then at the ringing phone until it is answered; Escape skips it. */
 
 export interface HandAngles {
   readonly hour: number;
@@ -27,13 +27,17 @@ export function clockTurn(start: string, end: string): { readonly from: HandAngl
   return { from, to: { hour: from.hour + passed / 2, minute: from.minute + passed * 6 } };
 }
 
-const COMMAND = "handover";
-const TYPE_FROM = 1300;
-const TYPE_EVERY = 110;
-const ZOOM_AT = 2500;
-const SUNRISE_AT = 3000;
-const RING_AT = 6400;
-export const INTRO_MS = 8800;
+// Times in ms from the moment the visitor runs the command.
+const ZOOM_AT = 500;
+const SUNRISE_AT = 1000;
+export const RING_AT = 4400;
+/** The phone rings this long before it shows a missed call. */
+export const MISSED_MS = 30_000;
+/** The camera goes back into the monitor, which then reads CONNECTED for a beat before the desk fades in. */
+export const ZOOM_IN_MS = 700;
+export const CONNECTED_MS = 600;
+const CONNECTED_TEXT = "CONNECTED · WILLIAM A., NIGHT DESK";
+const MISSED_TEXT = "1 missed call";
 
 type Frames = Keyframe[];
 const fade = (from: number, to: number): Frames => [{ opacity: from }, { opacity: to }];
@@ -92,6 +96,29 @@ function leaveTerminal(intro: HTMLElement, term: HTMLElement): void {
   term.animate([{ transform: "none", opacity: 1 }, { transform: small, opacity: 1, offset: 0.85 }, { transform: small, opacity: 0 }], { duration: 600, easing: "ease-in", fill: "forwards" });
 }
 
+export interface ZoomTarget {
+  /** Scale about `origin` (the screen's centre) that fills the window with the screen. */
+  readonly scale: number;
+  readonly origin: { readonly x: number; readonly y: number };
+  /** Where that centre moves to: the window's centre. */
+  readonly shift: { readonly x: number; readonly y: number };
+}
+
+/** How the camera frames the monitor's screen (`box`) in a window of `width` by `height`. An empty box, as in a page not laid out, gets a plain 4x. */
+export function zoomTarget(box: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }, width: number, height: number): ZoomTarget {
+  const origin = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  const scale = box.width > 0 && box.height > 0 ? Math.min(width / box.width, height / box.height) : 4;
+  return { scale, origin, shift: { x: width / 2 - origin.x, y: height / 2 - origin.y } };
+}
+
+/** The camera moves from the desk into the monitor. */
+function enterMonitor(intro: HTMLElement, stage: HTMLElement): void {
+  const box = intro.querySelector("#monitor-screen")?.getBoundingClientRect() ?? { left: 0, top: 0, width: 0, height: 0 };
+  const { scale, origin, shift } = zoomTarget(box, window.innerWidth, window.innerHeight);
+  stage.style.transformOrigin = `${origin.x}px ${origin.y}px`;
+  stage.animate([{ transform: "none" }, { transform: `translate(${shift.x}px, ${shift.y}px) scale(${scale})` }], { duration: ZOOM_IN_MS, easing: "ease-in", fill: "forwards" });
+}
+
 export interface IntroOptions {
   readonly report: Report;
   readonly scene: string;
@@ -102,7 +129,7 @@ export interface IntroOptions {
 }
 
 export interface IntroControls {
-  /** Starts the animation; nothing moves before this. */
+  /** Runs the command: the intro goes on from the prompt; nothing moves before this. */
   play(): void;
   /** Ends the intro now, played or not. */
   skip(): void;
@@ -140,62 +167,111 @@ export function prepareIntro(intro: HTMLElement, { report, scene, sound, calm, o
   setHands(stage, startShift, endShift);
 
   let over = false;
-  let timers: ReturnType<typeof setTimeout>[] = [];
+  let ringing = false;
+  let answered = false;
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const later = (ms: number, run: () => void): void => {
+    timers.push(setTimeout(run, ms));
+  };
   const finish = (): void => {
     if (over) return;
     over = true;
     for (const timer of timers) clearTimeout(timer);
     doc.removeEventListener("keydown", onKey, true);
     doc.removeEventListener("click", onClick, true);
+    sound.play((s) => s.ringStop());
+    intro.remove();
+    onDone();
+  };
+  /** The phone starts to ring, and keeps on until it is answered or 30 s pass. */
+  const ring = (): void => {
+    ringing = true;
+    intro.classList.add("ringing");
+    setText(stage, "#phone-count", "1");
+    answer.hidden = false;
+    sound.play((s) => s.ringStart());
+    later(MISSED_MS, () => {
+      if (answered) return;
+      intro.classList.remove("ringing");
+      const count = stage.querySelector("#phone-count");
+      count?.setAttribute("font-size", "10");
+      count?.setAttribute("x", "224");
+      setText(stage, "#phone-count", MISSED_TEXT);
+      sound.play((s) => s.ringStop());
+    });
+  };
+  /** Picks up: the ring stops, a beep, the camera goes into the monitor, CONNECTED for a beat, then the desk. */
+  const pickUp = (): void => {
+    if (over || !ringing || answered) return;
+    answered = true;
+    intro.classList.remove("ringing");
+    answer.hidden = true;
     sound.play((s) => {
       s.ringStop();
       s.beep();
     });
-    intro.remove();
-    onDone();
+    const toDesk = (): void => {
+      intro.animate(fade(1, 0), { duration: FADE_MS, easing: "ease-out", fill: "forwards" });
+      later(FADE_MS, finish);
+    };
+    if (calm) {
+      toDesk();
+      return;
+    }
+    enterMonitor(intro, stage);
+    sound.play((s) => s.zoom("in"));
+    later(ZOOM_IN_MS, () => {
+      setText(stage, "#mon-call", CONNECTED_TEXT);
+      for (const id of ["#mon-who", "#mon-prompt"]) stage.querySelector(id)?.setAttribute("opacity", "0");
+    });
+    later(ZOOM_IN_MS + CONNECTED_MS, toDesk);
   };
-  // Mute and the plain links work during the intro; everything else skips it.
-  const isControl = (target: EventTarget | null): boolean => target instanceof Element && target.closest("[data-mute], a") !== null;
+  // Once the command is run: Escape skips, Enter picks up the phone, and other keys do nothing. Buttons and links keep their own Enter.
   const onKey = (event: KeyboardEvent): void => {
-    if (["Tab", "Shift", "Control", "Alt", "Meta"].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (isControl(event.target) && (event.key === "Enter" || event.key === " ")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    finish();
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      finish();
+    } else if (event.key === "Enter" && !(event.target instanceof Element && event.target.closest("a, button"))) {
+      event.preventDefault();
+      pickUp();
+    }
   };
+  // The phone and its button pick up and "Skip intro" skips; the mute toggle and the links work as they are.
   const onClick = (event: MouseEvent): void => {
-    if (isControl(event.target)) return;
-    event.stopPropagation();
-    finish();
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("#answer, #phone")) {
+      event.stopPropagation();
+      pickUp();
+    } else if (target?.closest("[data-skip-hint]")) {
+      event.stopPropagation();
+      finish();
+    }
   };
-  const steps: [number, () => void][] = [
-    ...[...COMMAND].map((_, i): [number, () => void] => [TYPE_FROM + i * TYPE_EVERY, () => setText(term, "#typed", COMMAND.slice(0, i + 1))]),
-    [ZOOM_AT, () => { leaveTerminal(intro, term); sound.play((s) => s.zoom("out")); }],
-    [SUNRISE_AT, () => {
-      for (const [selector, frames, delay, duration] of sunriseSteps(startShift, endShift)) animate(stage, selector, frames, delay, duration);
-      sound.play((s) => { s.blinds(0.9); s.birds(6, 3); });
-    }],
-    [SUNRISE_AT + 200, () => { term.hidden = true; }],
-    [RING_AT, () => {
-      intro.classList.add("ringing");
-      setText(stage, "#phone-count", "1");
-      answer.hidden = false;
-      sound.play((s) => s.ringStart());
-    }],
-    [INTRO_MS, finish],
-  ];
   return {
     play() {
       if (over) return;
       intro.classList.remove("waiting");
-      if (calm) {
-        intro.animate(fade(1, 0), { duration: FADE_MS, easing: "ease-out", fill: "forwards" });
-        timers = [setTimeout(finish, FADE_MS)];
-      } else {
-        timers = steps.map(([at, run]) => setTimeout(run, at));
-      }
+      term.classList.add("ran");
+      term.querySelector("#term-hint")?.remove();
       doc.addEventListener("keydown", onKey, true);
       doc.addEventListener("click", onClick, true);
+      if (calm) {
+        term.hidden = true;
+        ring();
+        return;
+      }
+      later(ZOOM_AT, () => {
+        leaveTerminal(intro, term);
+        sound.play((s) => s.zoom("out"));
+      });
+      later(SUNRISE_AT, () => {
+        for (const [selector, frames, delay, duration] of sunriseSteps(startShift, endShift)) animate(stage, selector, frames, delay, duration);
+        sound.play((s) => { s.blinds(0.9); s.birds(6, 3); });
+      });
+      later(SUNRISE_AT + 200, () => { term.hidden = true; });
+      later(RING_AT, ring);
     },
     skip: finish,
   };

@@ -3,7 +3,7 @@ import { formatClock, formatDuration, plural } from "../report/text.js";
 import { esc, inline, link, pixelText } from "./html.js";
 import type { Report, ReportLinks } from "./report.js";
 import { lookFirstRow, riskyConflicts, type Badge, type Item, type Row, type Section } from "./sections.js";
-import { isBadNight, moodOf, tally, type Mood } from "./tour.js";
+import { isBadNight, moodOf, saysLostRuns, tally, type Mood } from "./tour.js";
 
 /** The desk's HTML: one sheet of paper per section, laid out by site/style.css. */
 
@@ -236,14 +236,20 @@ export const plainLinks = ({ report, onboarding }: ReportLinks): string =>
     ...(onboarding === null ? [] : [`<a class="tool" href="${esc(onboarding)}">Onboarding</a>`]),
   ].join("");
 
+/** The command the visitor hands over with; it waits at the prompt, typed by nobody. */
+export const COMMAND = "handover";
+export const PROMPT_HINT = "Press Enter to hand over · Esc to skip to the report";
+
 export function terminalHtml(report: Report): string {
   const { verdict, reason } = report.summary;
   const shift = shiftText(report);
-  const all = tally(report);
+  // The verdict line says the lost runs; the counts line only adds what it doesn't.
+  const all = tally(report, saysLostRuns(report));
   return [
     `<h1>night-cartographer${shift === "" ? "" : ` · shift ${shift}`} · 1 message</h1>`,
     `<p>${esc(verdict)} ${esc(reason)}</p>`,
     all === "" ? "" : `<p>${esc(all)}.</p>`,
-    `<p class="prompt">&gt; <span id="typed"></span><span id="cursor-term">_</span></p>`,
+    `<p class="prompt">&gt; <span id="typed">${COMMAND}</span><span id="cursor-term">_</span></p>`,
+    `<p class="hint" id="term-hint">${PROMPT_HINT}</p>`,
   ].join("");
 }
