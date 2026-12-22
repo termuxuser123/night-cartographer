@@ -32,7 +32,7 @@ Every night, agents re-check your codebase and onboarding docs, catch bugs where
 | Check | Command / Link |
 |---|---|
 | **Pull-the-plug crash recovery** | `./scripts/pull-the-plug.sh` — kills the worker mid-job, restarts, asserts `PASS` with zero duplicate side effects |
-| **Tamper-evident 6h+ log & Omega stores** | `npm ci && npm run build && node dist/verify-log.js --data runs/2026-12-22 --run-store runs/2026-12-22/omega/runs.json` (expected: all 6 stores PASS, 1146 lines) |
+| **Tamper-evident 6h+ log & Omega stores** | `npm ci && npm run build && node dist/verify-log.js --data runs/2026-12-22 --run-store runs/2026-12-22/omega/runs.json` (expected: all 6 stores PASS, 1146 lines). Omega encrypts its run store with a key kept on the machine that ran the night; without that key, the check uses the plain export `omega/runs.export.json`, matched to the encrypted file's SHA-256 and to the hash-chained log. |
 | **Single journaled Tirion step** | `./scripts/tirion-smoke.sh` |
 | **Deterministic morning report** | `nightshift report --data data` → `morning-<date>.md`, `morning-<date>.json` (linked via `runLogHash`), `onboarding.md` |
 | **Built with** | **Tirion** (coding/audit agent) + **Omega** (`@future-agi/omega-core` durable runs, work queue, sagas, subagent supervisor) + **SonarQube Cloud** |
@@ -84,6 +84,7 @@ nightshift worker       # Run the durable queue worker (supports --run-hours, --
 nightshift report       # Generate the morning report (Markdown + JSON + onboarding.md); posts a Discord card when DISCORD_WEBHOOK_URL is set
 nightshift post-report --report <morning-DATE.json> [--note TEXT] [--dry-run]   # Post an existing report's card; writes no file
 nightshift verify-log   # Verify hash-chained run log (>= 6h default) and all 6 Omega/nightshift stores
+nightshift export-runs --run-store <runs.json> --out <file>   # Write a plain export (id, status, times) of an encrypted Omega run store
 nightshift check-run    # Verify a demo/limited job run
 nightshift tirion-smoke # Run one journaled Tirion smoke step
 ```

@@ -14,6 +14,10 @@ node dist/verify-log.js --data runs/2026-12-22 --run-store runs/2026-12-22/omega
 Expected: `PASS` for all 6 stores, `1146 chained line(s), span 8.00h`. Every line of `run-log.jsonl` carries the
 SHA-256 of the line before it, so editing, removing or inserting a line breaks the chain.
 
+Omega's run store `omega/runs.json` is encrypted with a key that stays on the machine that ran the night. When the
+key isn't there, the check uses the plain export `omega/runs.export.json` instead, matched to the encrypted file's
+SHA-256 and to the hash-chained run log.
+
 ## Files
 
 | File | What it is |
@@ -22,7 +26,8 @@ SHA-256 of the line before it, so editing, removing or inserting a line breaks t
 | `worker.out` | The worker's plain-text output, as it was written during the night |
 | `queue.jsonl` | Omega work queue events (leases, holds, retries, outcomes) |
 | `journal.jsonl` | Omega saga journal (each side-effecting step and its result) |
-| `omega/runs.json` | Omega durable run store (the run that was scheduled and succeeded) |
+| `omega/runs.json` | Omega durable run store (the run that was scheduled and succeeded), encrypted |
+| `omega/runs.export.json` | Plain export of that store (run id, status, times, and the store file's SHA-256), written by `nightshift export-runs` |
 | `omega-trace.jsonl` | Omega trace events |
 | `budget/` | Tirion and map run ledgers (spend caps) |
 | `night.json` | The night's key, start and deadline |

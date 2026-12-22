@@ -327,6 +327,8 @@ export interface RunLogChainVerification {
   readonly lastAt: number | undefined;
   readonly durationMs: number;
   readonly durableRunIds: readonly string[];
+  /** Each durable run's last `durable-run` status in the log (its final status once the run has ended). */
+  readonly durableRunStatuses: ReadonlyMap<string, string>;
   readonly problems: readonly string[];
 }
 
@@ -334,17 +336,18 @@ export interface RunLogChainVerification {
 export function verifyRunLogChain(path: string, options: { readonly minDurationMs?: number } = {}): RunLogChainVerification {
   const minDurationMs = options.minDurationMs ?? MIN_RUN_DURATION_MS;
   if (!existsSync(path)) {
-    return { ok: false, lines: 0, firstAt: undefined, lastAt: undefined, durationMs: 0, durableRunIds: [], problems: [`missing run log: ${path}`] };
+    return { ok: false, lines: 0, firstAt: undefined, lastAt: undefined, durationMs: 0, durableRunIds: [], durableRunStatuses: new Map(), problems: [`missing run log: ${path}`] };
   }
   const rawLines = readFileSync(path, "utf8")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
   if (rawLines.length === 0) {
-    return { ok: false, lines: 0, firstAt: undefined, lastAt: undefined, durationMs: 0, durableRunIds: [], problems: [`run log is empty: ${path}`] };
+    return { ok: false, lines: 0, firstAt: undefined, lastAt: undefined, durationMs: 0, durableRunIds: [], durableRunStatuses: new Map(), problems: [`run log is empty: ${path}`] };
   }
   const problems: string[] = [];
   const durableRunIds = new Set<string>();
+  const durableRunStatuses = new Map<string, string>();
   let expectedPrev = GENESIS_HASH;
   let firstAt: number | undefined;
   let lastAt: number | undefined;
@@ -375,6 +378,7 @@ export function verifyRunLogChain(path: string, options: { readonly minDurationM
     }
     if (parsed["kind"] === "durable-run" && typeof parsed["runId"] === "string" && parsed["runId"] !== "") {
       durableRunIds.add(parsed["runId"]);
+      if (typeof parsed["status"] === "string") durableRunStatuses.set(parsed["runId"], parsed["status"]);
     }
     const prevHash = parsed["prevHash"];
     const hash = parsed["hash"];
@@ -413,6 +417,7 @@ export function verifyRunLogChain(path: string, options: { readonly minDurationM
     lastAt,
     durationMs,
     durableRunIds: [...durableRunIds],
+    durableRunStatuses,
     problems,
   };
 }
