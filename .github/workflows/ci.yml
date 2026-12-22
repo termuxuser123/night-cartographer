@@ -13,6 +13,8 @@ permissions:
 jobs:
   test-and-scan:
     runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +31,7 @@ jobs:
       - name: Run tests with coverage
         run: npm run test:coverage
 
+      # Pull requests from forks get no secrets; without a token the scanner exits 3.
       - name: SonarQube Cloud scan
+        if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@v6
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
