@@ -3,6 +3,7 @@ import { loadNightshiftConfig, modelFor } from "../config/nightshift.js";
 import { parseFlags, requireFlag } from "../cli/flags.js";
 import { defaultTirionRunner, type TirionRunner } from "../tirion/runner.js";
 import { aiOpener, generateReport, type GeneratedReport, type PostFetch } from "./generate.js";
+import { HUMAN_ACTIONS_PATH } from "./human-actions.js";
 import { checkTimeZone } from "./render.js";
 
 export interface ReportArgs {
@@ -13,13 +14,19 @@ export interface ReportArgs {
   /** Ask the reporter model for one labelled opening line. Off by default: the report never needs it. */
   readonly aiOpener: boolean;
   readonly tirionBin?: string;
+  /** Where to write the report; default `<data>/reports`. */
+  readonly outDir?: string;
+  /** Default `runs/human-actions.jsonl` in the working directory. */
+  readonly humanActionsPath?: string;
 }
 
 export function parseReportArgs(argv: readonly string[], env: Readonly<Record<string, string | undefined>> = process.env): ReportArgs {
-  const flags = parseFlags(argv, { values: ["data", "night", "tz", "config", "tirion-bin"], switches: ["ai-opener"] });
+  const flags = parseFlags(argv, { values: ["data", "night", "tz", "config", "tirion-bin", "out", "human-actions"], switches: ["ai-opener"] });
   const night = flags.values.get("night");
   if (night !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(night)) throw new Error(`--night must be YYYY-MM-DD, got ${night}`);
   const tirionBin = flags.values.get("tirion-bin");
+  const outDir = flags.values.get("out");
+  const humanActionsPath = flags.values.get("human-actions");
   return {
     dataDir: requireFlag(flags, "data"),
     ...(night === undefined ? {} : { night }),
@@ -27,6 +34,8 @@ export function parseReportArgs(argv: readonly string[], env: Readonly<Record<st
     configPath: flags.values.get("config") ?? "nightshift.yaml",
     aiOpener: flags.switches.has("ai-opener"),
     ...(tirionBin === undefined ? {} : { tirionBin }),
+    ...(outDir === undefined ? {} : { outDir }),
+    ...(humanActionsPath === undefined ? {} : { humanActionsPath }),
   };
 }
 
@@ -47,7 +56,9 @@ export async function runReport(args: ReportArgs, log: (message: string) => void
     timeZone: args.timeZone,
     now: (boundaries.now ?? Date.now)(),
     log,
+    humanActionsPath: args.humanActionsPath ?? HUMAN_ACTIONS_PATH,
     ...(args.night === undefined ? {} : { night: args.night }),
+    ...(args.outDir === undefined ? {} : { outDir: args.outDir }),
     ...(webhook ? { discordWebhookUrl: webhook } : {}),
     ...(boundaries.discordFetch === undefined ? {} : { discordFetch: boundaries.discordFetch }),
     ...(args.aiOpener

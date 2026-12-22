@@ -99,12 +99,12 @@ describe("a fix that needs a human", () => {
     expect(r.sha()).toBeUndefined();
     expect(r.github.calls).toEqual([]);
     expect(r.done).toMatchObject({ step: "done", outcome: "needs human", data: { rounds: 1, needs_human: DECISION } });
-    expect(r.report.main).toContain(
-      `## For you to decide\n\n- **ts:S1 in shop** (src/a.ts:1): ${REASON} Options: (1) Accept the warning (2) Deprecate the option first No PR.\n\n## Needs you\n\n- Nothing besides the decisions above.`,
-    );
-    expect(r.report.main).toContain("Nothing I know of: no job failed.");
+    expect(r.report.main).toContain("## For you to decide (1)\n\n- **ts:S1 in shop** · `src/a.ts:1` · no PR\n");
+    expect(r.report.details).toContain(`- **ts:S1 in shop** (src/a.ts:1): ${REASON} Options: (1) Accept the warning (2) Deprecate the option first _(AI-written)_ No PR.`);
+    expect(r.report.main).not.toContain("## What I got wrong");
+    expect(r.report.main).not.toContain("## Needs you");
     expect(r.report.details).toContain("needs human");
-    expect(r.report.json.facts.forYouToDecide).toEqual([{ jobId: "sonar-fix:shop:K", repo: "shop", issueKey: "K", rule: "ts:S1", file: "src/a.ts:1", ...DECISION, prUrl: null }]);
+    expect(r.report.json.facts.forYouToDecide).toEqual([{ jobId: "sonar-fix:shop:K", repo: "shop", issueKey: "K", rule: "ts:S1", file: "src/a.ts:1", ...DECISION, prUrl: null, aiWritten: true }]);
     expect(r.report.json.facts.fixJobs[0]).toMatchObject({ result: "needs human", decision: DECISION });
   }, 30_000);
 

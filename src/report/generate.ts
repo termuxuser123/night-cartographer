@@ -2,19 +2,21 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeModel, type ModelChoice } from "../config/nightshift.js";
-import { readRunLog } from "../gatekeeper/run-log.js";
+import { readRunLog, verifyRunLogChain } from "../gatekeeper/run-log.js";
 import { runLogPath } from "../gatekeeper/sonar-fix.js";
 import { onboardingMarkdown } from "../map/facts.js";
 import { pidFilePath } from "../tirion/process-group.js";
 import { TIRION_DEFAULTS, buildTirionArgs, decideTirionOutcome } from "../tirion/result.js";
 import type { TirionRunner } from "../tirion/runner.js";
 import { nightFacts, type NightFacts } from "./facts.js";
+import { readHumanActions } from "./human-actions.js";
 import { toMorningReportJson, type MorningReportJson } from "./json.js";
-import { renderReport, type MorningReport } from "./render.js";
+import { renderReport, type LogChain, type MorningReport } from "./render.js";
 
-export const reportPath = (dataDir: string, date: string): string => join(dataDir, "reports", `morning-${date}.md`);
-export const reportJsonPath = (dataDir: string, date: string): string => join(dataDir, "reports", `morning-${date}.json`);
-export const onboardingPath = (dataDir: string): string => join(dataDir, "reports", "onboarding.md");
+const reportsDir = (dataDir: string): string => join(dataDir, "reports");
+export const reportPath = (dataDir: string, date: string, outDir = reportsDir(dataDir)): string => join(outDir, `morning-${date}.md`);
+export const reportJsonPath = (dataDir: string, date: string, outDir = reportsDir(dataDir)): string => join(outDir, `morning-${date}.json`);
+export const onboardingPath = (dataDir: string, outDir = reportsDir(dataDir)): string => join(outDir, "onboarding.md");
 
 /** Discord refuses messages longer than this. */
 export const DISCORD_LIMIT = 2000;
@@ -72,7 +74,7 @@ export function openerFacts(facts: NightFacts): Record<string, number | string> 
   const gateNeverAnswered = tried.filter((j) => j.result === "gate timeout" || j.result === "gate never answered").length;
   return {
     issues_tried: tried.length,
-    fixed_with_green_gate: tried.filter((j) => j.result === "passed").length,
+    prs_ready_to_review: tried.filter((j) => j.result === "passed").length,
     rejected_by_gate: tried.filter((j) => j.result === "rejected by gate").length,
     repaired_after_gate_rejection: tried.filter((j) => j.result === "passed" && j.gates.some((g) => g.status === "ERROR")).length,
     failed: tried.filter((j) => j.error !== undefined || j.result === "tests failing" || j.result === "change rejected").length,
@@ -143,6 +145,10 @@ export interface GenerateOptions {
   readonly now: number;
   /** Which night (the date it started on); default the latest in the log. */
   readonly night?: string;
+  /** Where the files go; default `<dataDir>/reports`. */
+  readonly outDir?: string;
+  /** What people did that night; read only, and left out when there is no such file. */
+  readonly humanActionsPath?: string;
   readonly opener?: (facts: NightFacts) => Promise<string | undefined>;
   readonly discordWebhookUrl?: string;
   readonly discordFetch?: PostFetch;
@@ -158,23 +164,33 @@ export interface GeneratedReport extends MorningReport {
   readonly posted: boolean;
 }
 
+/** The hash chain of the whole log. How long the run lasted is not the report's business, so no minimum. */
+function checkLogChain(path: string): LogChain {
+  const { ok, lines, problems } = verifyRunLogChain(path, { minDurationMs: 0 });
+  return { ok, lines, problems };
+}
+
 /** Reads the stored run log, writes the morning report (markdown + JSON), and posts its main part to Discord when configured. */
 export async function generateReport(options: GenerateOptions): Promise<GeneratedReport> {
   const log = options.log ?? (() => undefined);
   const { lines, unreadable } = readRunLog(runLogPath(options.dataDir));
   const facts = nightFacts(lines, { unreadable, ...(options.night === undefined ? {} : { night: options.night }) });
   const opener = options.opener === undefined ? undefined : await options.opener(facts);
-  const report = renderReport(facts, { timeZone: options.timeZone, now: options.now, ...(opener === undefined ? {} : { opener }) });
-  const json = toMorningReportJson(facts, {
-    date: report.date,
+  const humanActions = options.humanActionsPath === undefined ? undefined : readHumanActions(options.humanActionsPath);
+  const shared = {
     timeZone: options.timeZone,
     now: options.now,
+    logChain: checkLogChain(runLogPath(options.dataDir)),
+    ...(humanActions === undefined ? {} : { humanActions }),
     ...(opener === undefined ? {} : { opener }),
-  });
-  const path = reportPath(options.dataDir, report.date);
-  const jsonPath = reportJsonPath(options.dataDir, report.date);
-  const onboardPath = onboardingPath(options.dataDir);
-  mkdirSync(join(options.dataDir, "reports"), { recursive: true });
+  };
+  const report = renderReport(facts, shared);
+  const json = toMorningReportJson(facts, { ...shared, date: report.date });
+  const outDir = options.outDir ?? reportsDir(options.dataDir);
+  const path = reportPath(options.dataDir, report.date, outDir);
+  const jsonPath = reportJsonPath(options.dataDir, report.date, outDir);
+  const onboardPath = onboardingPath(options.dataDir, outDir);
+  mkdirSync(outDir, { recursive: true });
   writeFileSync(path, report.markdown);
   writeFileSync(jsonPath, `${JSON.stringify(json, null, 2)}\n`);
   writeFileSync(onboardPath, onboardingMarkdown(facts.claims));

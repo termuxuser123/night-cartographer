@@ -1,7 +1,8 @@
 # Morning Report JSON Schema (`nightshift.morning-report/v1`)
 
 Every morning report run writes `<data>/reports/morning-<date>.json` alongside `<data>/reports/morning-<date>.md`.
-Both files are generated deterministically from the same `NightFacts` parsed out of `<data>/run-log.jsonl`.
+Both files are generated deterministically from the same `NightFacts` parsed out of `<data>/run-log.jsonl`, plus what people wrote in `runs/human-actions.jsonl`.
+`nightshift report --out DIR` writes them to `DIR` instead, and `--human-actions FILE` reads another human file.
 
 ## Top-level object
 
@@ -12,7 +13,26 @@ Both files are generated deterministically from the same `NightFacts` parsed out
 | `timeZone` | `string` | IANA time zone configured for the report (e.g. `"UTC"`, `"Europe/London"`). |
 | `generatedAt` | `string` (ISO-8601) | Timestamp when the report was generated. |
 | `opener` | `string \| null` | Optional one-line AI-written opener if `--ai-opener` was used; `null` otherwise. |
-| `facts` | `MorningReportFacts` | All deterministic night facts extracted from `run-log.jsonl`. |
+| `summary` | `Summary` | Verdict, counts, own mistakes and incident cards, as the markdown shows them. |
+| `humanActions` | `HumanActions \| null` | What people did that night, or `null` when there is no `human-actions.jsonl`. |
+| `logChain` | `{ ok: boolean, lines: number, problems: string[] } \| null` | Result of checking the run log's hash chain (whole file, no minimum duration). |
+| `facts` | `MorningReportFacts` | All deterministic night facts extracted from `run-log.jsonl`. Human actions never change them. |
+
+## `summary` object
+
+- `verdict`, `reason`: `string`. The verdict is "A bad night." when at least 3 runs were lost to one repeated error or the run budget ran out
+- `counts`: `{ queued, tried, prs, greenGates, greenUnaided, greenAfterHuman, gateTimeouts, yourCall, lostRuns, lostBudgetPercent, waiting }`, all `number` (`lostBudgetPercent` is `null` without a budget). `greenUnaided + greenAfterHuman = greenGates`
+- `lookFirst`: `{ prNumber: number | null, prUrl: string | null, why: string } | null`, the riskiest open PR by the path of its file
+- `mistakes`: `{ text: string, aiWritten: boolean }[]`, the agents' own mistakes only
+- `incidents`: `{ kind, title, text, start, startIso, end, endIso, count, lostRuns, budgetPercent }[]`, one per cause; `kind` is `"failure"`, `"gate timeout"`, `"usage limit"`, `"restart"`, `"budget"`, `"hold"`, `"worker error"`, `"no sign-off"` or `"log damage"`
+
+## `humanActions` object
+
+People write `runs/human-actions.jsonl`, one JSON object per line; the worker only reads it.
+
+- `sha256`: `string`, of the file's bytes
+- `unreadable`: `number`, lines that are not a complete action
+- `actions`: the night's lines (`at`, `recorded_at`, `who`, `kind`, `what`, `affects`, `evidence`, optional `confirmed_by`), each with `recordedAfterTheFact: boolean` and `greenAfter: number[]`, the PRs named in `affects` that were open at `at` and whose gate went green later
 
 ## `facts` object
 
@@ -31,7 +51,7 @@ Both files are generated deterministically from the same `NightFacts` parsed out
 | `durableRuns` | `{ runId: string, status: string }[]` | Omega durable runs recorded in the log with their latest status. |
 | `sweeps` | `Sweep[]` | Completed SonarQube sweeps. |
 | `fixJobs` | `FixJob[]` | All `sonar-fix:*` jobs seen in the night. |
-| `forYouToDecide` | `Decision[]` | "For you to decide": `{ jobId, repo, issueKey, rule, file, reason, options, prUrl }` of each fix job left for a human. |
+| `forYouToDecide` | `Decision[]` | "For you to decide": `{ jobId, repo, issueKey, rule, file, reason, options, prUrl, aiWritten: true }` of each fix job left for a human. |
 | `restarts` | `Restart[]` | Worker restarts/recoveries detected from `worker-start` events. |
 | `limits` | `LimitWait[]` | Usage/rate-limit waits per job. |
 | `fallbacks` | `Fallback[]` | Switches to the configured fallback model after exceeding `limits.max_wait_minutes`. |
@@ -61,9 +81,9 @@ Both files are generated deterministically from the same `NightFacts` parsed out
 - `prUrl`: `string | null`
 - `rounds`: `number | null`
 - `result`: `string | null` (`"passed"`, `"rejected by gate"`, `"change rejected"`, `"needs human"`, `"tests failing"`, `"gate timeout"`, or `null`)
-- `decision`: `{ reason: string, options: string[] } | null`, what the fixer left for a human when `result` is `"needs human"`
+- `decision`: `{ reason: string, options: string[], aiWritten: true } | null`, what the fixer left for a human, in its own words, when `result` is `"needs human"`
 - `rejection`: `string[] | null`, why the last change was refused before any push (protected path, new suppression, deleted or skipped test) when `result` is `"change rejected"`
-- `gates`: `{ at: number, atIso: string, round: number, status: string, failing: string[], newIssues: number }[]`
+- `gates`: `{ at: number, atIso: string, round: number, status: string, failing: string[], newIssues: number | null }[]`; `newIssues` is `null` when the gate timed out
 - `gateStory`: `string | null`, narrative of the gate rejection, subsequent repair rounds, and outcome (even when the job later failed)
 - `error`: `string | null`
 - `waiting`: `{ kind: "limited" | "held", until: number | null, untilIso: string | null, reason: string } | null`
@@ -113,4 +133,5 @@ Both files are generated deterministically from the same `NightFacts` parsed out
 - `unverified`: `Claim[]`
 - `contradictions`: `{ repo: string, subject: string, property: string, a: Claim, b: Claim }[]`; either `a` is a refuted doc claim and `b` verified code, or the two state opposite orders of precedence, or both are verified and the conflict check called them a conflict
 - `brokenLinks`: `{ repo: string, file: string, line: number, link: string, path: string, found: string | null }[]`, the doc links that point to no file
-- `wrong`: `{ repo: string, was: Claim, now: Claim }[]`
+- `wrong`: `{ repo: string, was: Claim, now: Claim }[]`, claims verified earlier and refuted later: the same file, line and value both times
+- Every `Claim` has `aiWritten: boolean`, `false` only for what plain code read itself

@@ -911,7 +911,7 @@ describe("monorepo gatekeeper features", () => {
 
     const report = await generateReport({ dataDir, timeZone: "UTC", now: clock });
     expect(report.details).toContain("gate never answered");
-    expect(report.main).not.toContain("_A rough night, honestly.");
+    expect(report.main).not.toContain("A rough night");
   }, 30_000);
 });
 

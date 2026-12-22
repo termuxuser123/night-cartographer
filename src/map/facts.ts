@@ -3,7 +3,7 @@ import type { RunLogLine } from "../gatekeeper/run-log.js";
 import { selectNight } from "../report/facts.js";
 import { dropLinkTargets, trimLeadingSlashes, trimTrailingSlashes } from "../sonar/strings.js";
 import type { CheckedClaim } from "./claims.js";
-import { claimKey, crossCheck, pairKey, sideKey, type Contradiction } from "./crosscheck.js";
+import { crossCheck, pairKey, sideKey, type Contradiction } from "./crosscheck.js";
 import type { BrokenLink } from "./links.js";
 import { opposite, precedenceClashes, statedPrecedence } from "./precedence.js";
 
@@ -122,16 +122,16 @@ export function claimFacts(all: readonly RunLogLine[], night?: string): ClaimFac
   const latest = current(records);
   const repos = [...new Set(latest.map((r) => r.repo))];
 
-  // An earlier verified claim is wrong when a later check refutes it or verifies another value.
+  // An earlier verified claim is wrong only when a later check refutes that same claim: same line, same value.
+  // One function can throw two errors, so another value for the same subject is another claim, not a change.
   const believed = new Map<string, CheckedClaim>();
   const wrong: WrongClaim[] = [];
   const earlier = records.length - tonight.length;
   for (const [index, record] of records.entries()) {
     for (const claim of record.claims.filter((c) => c.source !== "code")) {
-      const key = `${record.repo}\n${record.target}\n${claimKey(claim)}`;
+      const key = `${record.repo}\n${record.target}\n${sideKey(claim)}`;
       const was = believed.get(key);
-      const changed = was !== undefined && (claim.refuted || (claim.status === "verified" && claim.value !== was.value));
-      if (changed && index >= earlier) wrong.push({ repo: record.repo, was, now: claim });
+      if (was !== undefined && claim.refuted && index >= earlier) wrong.push({ repo: record.repo, was, now: claim });
       if (claim.status === "verified") believed.set(key, claim);
       else if (claim.refuted) believed.delete(key);
     }
@@ -246,17 +246,26 @@ function whatIsWrong(claim: CheckedClaim): string {
 const linkText = ({ file, line, path, found }: BrokenLink): string =>
   `The docs link to \`${path}\` (\`${file}:${line}\`). The code has no such file${found === undefined ? "" : `; it has \`${found}\` instead`}.`;
 
+export interface ClaimDecision {
+  readonly text: string;
+  /** The wording of a claim comes from the Mapper agent; a dead link is found and worded by plain code. */
+  readonly aiWritten: boolean;
+}
+
 /** What is left for a human about the claims: every refuted doc claim once, dead links, then other conflicts. */
-export function claimDecisions({ contradictions, refutedDocs, brokenLinks }: ClaimFacts): string[] {
+export function claimDecisionItems({ contradictions, refutedDocs, brokenLinks }: ClaimFacts): ClaimDecision[] {
   const refuted = contradictions.filter((c) => c.a.refuted);
   const paired = new Set(refuted.map((c) => `${c.repo}\n${sideKey(c.a)}`));
+  const byAgent = (text: string): ClaimDecision => ({ text, aiWritten: true });
   return [
-    ...refuted.map(contradictionText),
-    ...refutedDocs.filter((c) => !paired.has(`${c.repo}\n${sideKey(c)}`)).map(whatIsWrong),
-    ...brokenLinks.map(linkText),
-    ...contradictions.filter((c) => !c.a.refuted).map(contradictionText),
+    ...refuted.map(contradictionText).map(byAgent),
+    ...refutedDocs.filter((c) => !paired.has(`${c.repo}\n${sideKey(c)}`)).map(whatIsWrong).map(byAgent),
+    ...brokenLinks.map((link) => ({ text: linkText(link), aiWritten: false })),
+    ...contradictions.filter((c) => !c.a.refuted).map(contradictionText).map(byAgent),
   ];
 }
+
+export const claimDecisions = (facts: ClaimFacts): string[] => claimDecisionItems(facts).map((item) => item.text);
 
 /** A claim in words: "src/a.ts exists", never "exists = true". */
 export function factText({ subject, property, value }: CheckedClaim): string {
@@ -267,7 +276,7 @@ export function factText({ subject, property, value }: CheckedClaim): string {
 }
 
 export const wrongClaimText = ({ was, now }: WrongClaim): string =>
-  `I had verified ${factText(was)} (${cite(was)}); ${now.refuted ? flat(now.reason) : `it is now ${flat(now.value)}`}.`;
+  `I had verified ${factText(was)} (${cite(was)}); ${flat(now.reason)}.`;
 
 const PLAIN_GROUPS = ["exists", "absent", "scripts", "no script"] as const;
 

@@ -286,6 +286,23 @@ describe("prompts and cross-checker", () => {
     expect(wrongClaimText(facts.wrong[0]!)).toContain("I had verified cart.total · unit = cents (`src/cart.ts:5`); the verifier disproved it at src/cart.ts:5.");
     expect(onboardingMarkdown(facts)).toContain("No checked claims yet.");
   });
+
+  it("does not take a second claim about the same subject for a change of the first", () => {
+    const first: CheckedClaim = {
+      source: "module", target: "src/app.ts", subject: "createSchedule", property: "throws", value: "Error when no date", file: "src/app.ts", line: 354,
+      quote: "throw new Error()", status: "verified", cited: true, refuted: false, reason: "confirmed",
+    };
+    const second: CheckedClaim = { ...first, value: "Error when the name is taken", line: 369 };
+    const verify = (at: string, claims: CheckedClaim[]): RunLogLine => ({
+      kind: "step", at, jobId: "map:shop:2026-12-20:module:src/app.ts", step: "verify", outcome: "ok", durationMs: 10, model: null, sessionId: null, prNumber: null, gateStatus: null,
+      data: { repo: "shop", target: "src/app.ts", claims: claims as never },
+    });
+    const start: RunLogLine = { kind: "worker-start", at: "2026-12-20T22:00:00Z", workerId: "w", night: "2026-12-20", recoveredJobs: [], budgetUsed: 0, budgetMax: 10 };
+    const both = verify("2026-12-20T22:05:00Z", [first, second]);
+    expect(claimFacts([start, both]).wrong).toEqual([]);
+    const refuted: CheckedClaim = { ...second, status: "unverified", refuted: true, reason: "disproved" };
+    expect(claimFacts([start, both, verify("2026-12-20T23:05:00Z", [first, refuted])]).wrong).toEqual([{ repo: "shop", was: second, now: refuted }]);
+  });
 });
 
 describe("cases from a live run on actual", () => {
@@ -353,8 +370,8 @@ repos:
       queue.close?.();
     }
     const report = await generateReport({ dataDir, timeZone: "UTC", now: Date.parse("2026-12-21T07:00:00Z") });
-    const from = report.main.indexOf("## For you to decide");
-    const decide = report.main.slice(from, report.main.indexOf("## Needs you")).split("\n").filter((line) => line.startsWith("- "));
+    const [, block = ""] = report.details.split("<summary>Docs and code that disagree");
+    const decide = (block.split("</details>")[0] ?? "").split("\n").filter((line) => line.startsWith("- ")).map((line) => line.replace(" _(AI-written)_", ""));
     return { outcomes, decide, comparisons, runs: budget().used(), report };
   }
 
@@ -390,7 +407,8 @@ repos:
       expect(decide).toEqual([nodeLine, missingLine]);
       // said once under the list, not on every line
       expect(report.main.split("I open no PR for")).toHaveLength(2);
-      expect(report.main).toContain(`${missingLine}\n\nI open no PR for these.\n`);
+      // plain code found and worded this one, so it is not marked as an agent's words
+      expect(report.details).toContain(`${missingLine}\n`);
       expect(report.main).not.toContain(".#node");
       expect(report.json.facts.claims.brokenLinks).toEqual([
         {
@@ -747,9 +765,9 @@ repos:
       expect(report.facts.claims.unverified).toHaveLength(5);
       // README node version vs package.json; README cart.total was never refuted, so it is not one
       expect(report.facts.claims.contradictions).toHaveLength(1);
-      expect(report.main).toContain("## For you to decide");
-      expect(report.main).toContain("- The docs say Node >=18 (`README.md:2`). The code needs >=22 (`package.json:4`).");
-      expect(report.main).toContain("- The docs say `src/ghost.ts` exists (`README.md:4`). The code has no such file.");
+      expect(report.main).toContain("## Docs and code that disagree");
+      expect(report.details).toContain("- The docs say Node >=18 (`README.md:2`). The code needs >=22 (`package.json:4`).");
+      expect(report.details).toContain("- The docs say `src/ghost.ts` exists (`README.md:4`). The code has no such file.");
       expect(report.main).toContain("I open no PR for these.");
       expect(report.main).not.toContain("Cart totals are stored in dollars.");
       expect(report.json.facts.claims.checked).toBe(6);
