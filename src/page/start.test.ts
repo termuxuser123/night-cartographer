@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clockTurn, FADE_MS, handAngles, INTRO_MS } from "./intro.js";
+import { clockTurn, CONNECTED_MS, FADE_MS, handAngles, MISSED_MS, RING_AT, ZOOM_IN_MS, zoomTarget } from "./intro.js";
 import { SEEN_KEY, seenIn, type Seen } from "./seen.js";
 import { ANY_NIGHT, BAD_NIGHT, lineFor, quipFor } from "./signoffs.js";
 import type { Sfx } from "./sound.js";
@@ -34,9 +34,17 @@ const firstVisit = (options: Partial<StartOptions> = {}): Seen & { readonly writ
   start({ calm: false, seen, ...options });
   return seen;
 };
-const pickUp = (): void => $("#pickup").click();
-/** The phone rings at 6.4s; this is past it and before the intro ends. */
-const RING_BY = 6500;
+/** Runs the command at the prompt. */
+const run = (): void => $("#run-handover").click();
+/** The phone rings from RING_AT after the run; this is just past it. */
+const RING_BY = RING_AT + 100;
+/** Runs the command and lets the phone start ringing. */
+const ringing = (options: Partial<StartOptions> = {}): ReturnType<typeof firstVisit> => {
+  const seen = firstVisit(options);
+  run();
+  vi.advanceTimersByTime(RING_BY);
+  return seen;
+};
 
 let page: AbortController;
 
@@ -60,45 +68,160 @@ afterEach(() => {
 });
 
 describe("the intro", () => {
-  it("shows a fact at once, binds the scene to the run, and ends by itself in under ten seconds", () => {
+  it("shows a fact at once, binds the scene to the run, and waits at the ringing phone for the visitor", () => {
     const sfx = fakeSfx();
     firstVisit({ sfx });
-    pickUp();
+    run();
     expect(text("#term")).toContain("38 runs were lost to the same error");
     expect(text("#scene-verdict")).toBe("BAD NIGHT");
     expect([text("#scene-shift"), text("#scene-end")]).toEqual(["05:44–13:44", "13:44"]);
     expect($("#page").hasAttribute("inert")).toBe(true);
-    vi.advanceTimersByTime(INTRO_MS - 1);
-    expect(text("#typed")).toBe("handover");
-    expect($("#answer").hidden).toBe(false);
-    expect(sfx.ringStart).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(RING_AT - 1);
+    expect($("#answer").hidden).toBe(true);
+    expect(sfx.ringStart).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
-    expect(INTRO_MS).toBeLessThan(10_000);
+    expect($("#answer").hidden).toBe(false);
+    expect($("#intro").classList.contains("ringing")).toBe(true);
+    expect(text("#phone-count")).toBe("1");
+    expect(sfx.ringStart).toHaveBeenCalledOnce();
+    // Nobody answers it for a good while, and the phone does not answer itself.
+    vi.advanceTimersByTime(MISSED_MS - 1);
+    expect(document.querySelector("#intro")).not.toBeNull();
+    expect(sfx.beep).not.toHaveBeenCalled();
+    expect(sfx.zoom).not.toHaveBeenCalledWith("in");
+    expect($("#page").hasAttribute("inert")).toBe(true);
+  });
+
+  it("keeps the ring going and shows a missed call after 30 seconds, with the button still there", () => {
+    const sfx = fakeSfx();
+    ringing({ sfx });
+    expect(sfx.ringStop).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(MISSED_MS - 100 - 1);
+    expect(text("#phone-count")).toBe("1");
+    expect(sfx.ringStop).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(sfx.ringStop).toHaveBeenCalledOnce();
+    expect(text("#phone-count")).toBe("1 missed call");
+    expect($("#intro").classList.contains("ringing")).toBe(false);
+    expect($("#answer").hidden).toBe(false);
+    vi.advanceTimersByTime(MISSED_MS * 4);
+    expect(document.querySelector("#intro")).not.toBeNull();
+    // It can still be answered.
+    $("#answer").click();
+    expect(sfx.beep).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(ZOOM_IN_MS + CONNECTED_MS + FADE_MS);
     expect(document.querySelector("#intro")).toBeNull();
+  });
+
+  it.each([
+    ["the button", () => $("#answer").click()],
+    ["Enter", () => press("Enter")],
+    ["a click on the phone", () => $("#phone").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))],
+  ])("is answered with %s: ring stops, beep, zoom in, CONNECTED, then the desk", (_, answer) => {
+    const sfx = fakeSfx();
+    const seen = ringing({ sfx });
+    const calls: string[] = [];
+    vi.mocked(sfx.ringStop).mockImplementation(() => void calls.push("ringStop"));
+    vi.mocked(sfx.beep).mockImplementation(() => void calls.push("beep"));
+    vi.mocked(sfx.zoom).mockImplementation((d) => void calls.push(`zoom ${d}`));
+    const stage = $("#stage");
+    const animations = vi.mocked(Element.prototype.animate).mock;
+    const before = animations.calls.length;
+    answer();
+    expect(calls).toEqual(["ringStop", "beep", "zoom in"]);
+    expect($("#answer").hidden).toBe(true);
+    expect($("#intro").classList.contains("ringing")).toBe(false);
+    expect(animations.calls.length).toBe(before + 1);
+    expect(animations.contexts[before]).toBe(stage);
+    expect(animations.calls[before]?.[1]).toMatchObject({ duration: ZOOM_IN_MS });
+    expect(stage.style.transformOrigin).not.toBe("");
+    // The monitor reads CONNECTED once the zoom is in, and not before.
+    vi.advanceTimersByTime(ZOOM_IN_MS - 1);
+    expect(text("#mon-call")).toBe("1 CALL WAITING");
+    vi.advanceTimersByTime(1);
+    expect(text("#mon-call")).toBe("CONNECTED · WILLIAM A., NIGHT DESK");
+    expect($("#mon-who").getAttribute("opacity")).toBe("0");
+    vi.advanceTimersByTime(CONNECTED_MS - 1);
+    expect(document.querySelector("#intro")).not.toBeNull();
+    expect(animations.calls.length).toBe(before + 1);
+    vi.advanceTimersByTime(1);
+    expect(animations.calls[before + 1]?.[1]).toMatchObject({ duration: FADE_MS });
+    expect(seen.write).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(FADE_MS);
+    expect(document.querySelector("#intro")).toBeNull();
+    expect(seen.write).toHaveBeenCalledOnce();
     expect($("#page").hasAttribute("inert")).toBe(false);
     expect(mode()).toBe("tour");
+    expect(calls).toEqual(["ringStop", "beep", "zoom in", "ringStop"]);
   });
 
-  it("is skipped by any key, but not by Tab, shortcuts, or the controls that stay", () => {
-    firstVisit();
-    pickUp();
+  it("answers only once, and not before the phone rings", () => {
+    const sfx = fakeSfx();
+    firstVisit({ sfx });
+    run();
+    press("Enter");
+    $("#phone").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(sfx.beep).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(RING_BY);
+    press("Enter");
+    press("Enter");
+    $("#answer").click();
+    expect(sfx.beep).toHaveBeenCalledOnce();
+    expect(sfx.zoom).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores other keys, shortcuts and stray clicks, and leaves Enter on buttons and links alone", () => {
+    ringing();
+    press("x");
     press("Tab");
-    press("r", document.body, { ctrlKey: true });
+    press("Enter", document.body, { ctrlKey: true });
     press("Enter", $("#intro [data-mute]"));
+    press("Enter", $("#intro [data-plain] a"));
     $("#intro [data-mute]").click();
+    $("#term").click();
+    $("#stage").click();
     expect(document.querySelector("#intro")).not.toBeNull();
-    expect(press("x")).toBe(false);
-    expect(document.querySelector("#intro")).toBeNull();
-    expect(text("#live")).toContain("Rough night: 37 PRs");
+    expect($("#answer").hidden).toBe(false);
+    expect(vi.mocked(Element.prototype.animate).mock.calls.every((call) => (call[1] as KeyframeAnimationOptions).duration !== ZOOM_IN_MS)).toBe(true);
   });
 
-  it("is skipped by a click anywhere else", () => {
-    firstVisit();
-    pickUp();
-    $("#term").click();
-    expect(document.querySelector("#intro")).toBeNull();
-    vi.advanceTimersByTime(INTRO_MS);
-    expect(text("#line")).toBe(text("#live"));
+  it("is skipped by Escape or the Skip intro button, with no zoom, at any point", () => {
+    for (const skip of [() => press("Escape"), () => $("#intro [data-skip-hint]").click()]) {
+      document.body.innerHTML = (site("index.html").split("<body>")[1] ?? "").replace(/<script.*<\/script>/g, "");
+      const sfx = fakeSfx();
+      firstVisit({ sfx });
+      run();
+      vi.advanceTimersByTime(RING_BY);
+      vi.mocked(Element.prototype.animate).mockClear();
+      skip();
+      expect(document.querySelector("#intro")).toBeNull();
+      expect(sfx.ringStop).toHaveBeenCalled();
+      expect(sfx.zoom).not.toHaveBeenCalledWith("in");
+      expect(sfx.beep).not.toHaveBeenCalled();
+      expect(Element.prototype.animate).not.toHaveBeenCalled();
+      expect(text("#live")).toContain("Rough night: 37 PRs");
+      expect(mode()).toBe("tour");
+    }
+  });
+
+  it("stops the ring when skipped while it rings, and never opens the desk twice", () => {
+    const sfx = fakeSfx();
+    const seen = ringing({ sfx });
+    press("Escape");
+    expect(sfx.ringStop).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(MISSED_MS * 2);
+    expect(sfx.ringStop).toHaveBeenCalledOnce();
+    expect(seen.write).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does the zoom's maths: the screen fills the window and its centre goes to the window's centre", () => {
+    const { scale, origin, shift } = zoomTarget({ left: 100, top: 50, width: 400, height: 200 }, 1000, 800);
+    expect(scale).toBe(2.5);
+    expect(origin).toEqual({ x: 300, y: 150 });
+    expect(shift).toEqual({ x: 200, y: 250 });
+    expect(zoomTarget({ left: 0, top: 0, width: 0, height: 0 }, 1000, 800).scale).toBe(4);
+    expect(zoomTarget({ left: 0, top: 0, width: 100, height: 0 }, 1000, 800).scale).toBe(4);
   });
 
   it("goes on to the desk when its parts are missing", () => {
@@ -118,36 +241,58 @@ describe("the intro", () => {
 describe("the start card", () => {
   const animated = (): number => vi.mocked(Element.prototype.animate).mock.calls.length;
 
-  it("shows the first frame still, with the primary button focused, and animates nothing until a press", () => {
+  it("is the terminal prompt: the command waits typed, with a cursor, and nothing moves or types until a press", () => {
     firstVisit();
     expect($("#intro").hidden).toBe(false);
     expect($("#intro").classList.contains("waiting")).toBe(true);
-    expect([...document.querySelectorAll("#start button")].map((b) => b.textContent)).toEqual(["Pick up the night shift", "Skip to the report"]);
-    expect(document.activeElement).toBe($("#pickup"));
+    expect([...document.querySelectorAll("#start button")].map((b) => b.textContent)).toEqual(["Run handover", "Skip to the report"]);
+    expect($("#run-handover").classList.contains("primary")).toBe(true);
+    expect(document.activeElement).toBe($("#run-handover"));
     expect(text("#term")).toContain("38 runs were lost to the same error");
+    expect(text("#term-hint")).toBe("Press Enter to hand over · Esc to skip to the report");
+    expect(text("#typed")).toBe("handover");
+    expect(document.querySelector("#cursor-term")).not.toBeNull();
     expect(text("#scene-verdict")).toBe("BAD NIGHT");
     expect($("#clock-hour").style.transform).toMatch(/^rotate\(/);
     expect($("#page").hasAttribute("inert")).toBe(true);
-    vi.advanceTimersByTime(INTRO_MS * 2);
+    vi.advanceTimersByTime(60_000);
     expect(animated()).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
-    expect(text("#typed")).toBe("");
+    expect(text("#typed")).toBe("handover");
     expect($("#answer").hidden).toBe(true);
     expect(document.querySelector("#intro")).not.toBeNull();
   });
-  it("hides the skip hint while it waits, and only ignores keys that are not Enter or Escape", () => {
+  it("says the lost runs once in the terminal: the counts line only adds what the verdict line did not", () => {
+    firstVisit();
+    const lines = [...document.querySelectorAll("#term p")].map((p) => p.textContent);
+    expect(lines[0]).toBe("A bad night. 38 runs were lost to the same error, and the run budget ran out at 12:00.");
+    expect(lines[1]).toBe("37 PRs to review, 5 calls for you.");
+    expect(text("#term").match(/38 runs/g)).toHaveLength(1);
+  });
+  it("ignores other keys at the prompt, and the click on the terminal, without typing them in", () => {
     firstVisit();
     press("x");
+    press("a");
     press("Enter", document.body, { ctrlKey: true });
     $("#term").click();
     expect(document.querySelector("#start")).not.toBeNull();
+    expect(text("#typed")).toBe("handover");
     expect(vi.getTimerCount()).toBe(0);
+    expect(animated()).toBe(0);
   });
-  it("turns sound on and plays the intro with it when picked up", () => {
+  it("stops the cursor and keeps the typed line when the command runs", () => {
+    firstVisit();
+    expect($("#term").classList.contains("ran")).toBe(false);
+    run();
+    expect($("#term").classList.contains("ran")).toBe(true);
+    expect(document.querySelector("#term-hint")).toBeNull();
+    expect(text("#typed")).toBe("handover");
+  });
+  it("turns sound on and plays the intro with it when the command runs", () => {
     const sfx = fakeSfx();
     firstVisit({ sfx });
     expect(sfx.unlock).not.toHaveBeenCalled();
-    pickUp();
+    run();
     expect(sfx.unlock).toHaveBeenCalledOnce();
     expect(sfx.setMuted).toHaveBeenLastCalledWith(false);
     expect(document.querySelector("#start")).toBeNull();
@@ -159,12 +304,19 @@ describe("the start card", () => {
     expect(text("#typed")).toBe("handover");
     expect(animated()).toBeGreaterThan(0);
   });
-  it("starts on Enter, even with sound, and not twice", () => {
+  it.each([
+    ["focused on the button", () => press("Enter", $("#run-handover"))],
+    ["anywhere else", () => press("Enter")],
+  ])("runs the command on Enter %s, with sound, and not twice", (_, enter) => {
     const sfx = fakeSfx();
     firstVisit({ sfx });
-    expect(press("Enter", $("#pickup"))).toBe(false);
+    expect(enter()).toBe(false);
     expect(sfx.unlock).toHaveBeenCalledOnce();
-    vi.advanceTimersByTime(INTRO_MS - 1);
+    expect(document.querySelector("#start")).toBeNull();
+    // Enter now picks up the phone, not the command again: it does nothing before the ring.
+    vi.advanceTimersByTime(RING_AT - 1);
+    press("Enter");
+    expect(sfx.beep).not.toHaveBeenCalled();
     expect(document.querySelector("#intro")).not.toBeNull();
   });
   it("leaves sound off when skipped with the button, and goes to the report", () => {
@@ -204,11 +356,14 @@ describe("the start card", () => {
     expect($("#page [data-mute]").textContent).toBe("Sound off");
     expect(sfx.setMuted).toHaveBeenLastCalledWith(true);
   });
-  it("starts the intro by itself when the card is missing", () => {
+  it("runs the command by itself when the card is missing, and still waits for the phone to be answered", () => {
     $("#start").remove();
     firstVisit();
     expect(vi.getTimerCount()).toBeGreaterThan(0);
-    vi.advanceTimersByTime(INTRO_MS);
+    vi.advanceTimersByTime(RING_BY + MISSED_MS);
+    expect(document.querySelector("#intro")).not.toBeNull();
+    press("Enter");
+    vi.advanceTimersByTime(ZOOM_IN_MS + CONNECTED_MS + FADE_MS);
     expect(document.querySelector("#intro")).toBeNull();
   });
   it("opens the page when the intro lacks its parts", () => {
@@ -218,11 +373,13 @@ describe("the start card", () => {
     expect($("#page").hasAttribute("inert")).toBe(false);
     expect(seen.write).toHaveBeenCalledOnce();
   });
-  it("writes the seen flag when the intro finishes by itself", () => {
+  it("writes the seen flag only once the phone is answered and the desk opens", () => {
     const seen = firstVisit();
-    pickUp();
+    run();
+    vi.advanceTimersByTime(RING_BY + MISSED_MS);
     expect(seen.write).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(INTRO_MS);
+    $("#answer").click();
+    vi.advanceTimersByTime(ZOOM_IN_MS + CONNECTED_MS + FADE_MS);
     expect(seen.write).toHaveBeenCalledOnce();
     expect(mode()).toBe("tour");
   });
@@ -254,9 +411,12 @@ describe("the start card", () => {
     expect(document.querySelectorAll("#intro [data-plain] a")).toHaveLength(2);
     replay.click();
     expect(document.querySelectorAll("#intro")).toHaveLength(1);
-    vi.advanceTimersByTime(INTRO_MS - 1);
+    // A replay has no card: it runs the command at once, and waits for the phone like the first time.
+    vi.advanceTimersByTime(RING_BY + MISSED_MS);
     expect(text("#typed")).toBe("handover");
-    vi.advanceTimersByTime(1);
+    expect(document.querySelector("#intro")).not.toBeNull();
+    press("Enter");
+    vi.advanceTimersByTime(ZOOM_IN_MS + CONNECTED_MS + FADE_MS);
     expect(document.querySelector("#intro")).toBeNull();
     expect($("#page").hasAttribute("inert")).toBe(false);
     expect(seen.write).not.toHaveBeenCalled();
@@ -274,29 +434,37 @@ describe("the start card", () => {
     vi.advanceTimersByTime(RING_BY);
     expect(sfx.ringStart).toHaveBeenCalledOnce();
   });
-  it("keeps the card for reduced motion, and goes to the desk with a short fade, no sunrise", () => {
+  it("keeps the card for reduced motion; the phone rings, and answering it is a short fade with no zoom or sunrise", () => {
     const sfx = fakeSfx();
     const seen = seenFlag(false);
     start({ calm: true, sfx, seen });
-    expect($("#pickup")).toBe(document.activeElement);
+    expect($("#run-handover")).toBe(document.activeElement);
     expect(animated()).toBe(0);
-    pickUp();
+    run();
     expect(sfx.unlock).toHaveBeenCalledOnce();
+    expect(animated()).toBe(0);
+    expect($("#answer").hidden).toBe(false);
+    expect(sfx.ringStart).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(MISSED_MS * 2);
+    expect(document.querySelector("#intro")).not.toBeNull();
+    $("#answer").click();
+    expect(sfx.beep).toHaveBeenCalledOnce();
+    expect(sfx.zoom).not.toHaveBeenCalled();
     expect(animated()).toBe(1);
     expect(vi.mocked(Element.prototype.animate).mock.calls[0]?.[1]).toMatchObject({ duration: FADE_MS });
     expect(document.querySelector("#intro")).not.toBeNull();
     vi.advanceTimersByTime(FADE_MS);
     expect(document.querySelector("#intro")).toBeNull();
-    expect(document.querySelector("#typed")).toBeNull();
     expect(seen.write).toHaveBeenCalledOnce();
     expect(mode()).toBe("tour");
     expect(animated()).toBe(1);
   });
-  it("lets a key skip the reduced-motion fade", () => {
+  it("lets Escape skip the reduced-motion intro", () => {
     start({ calm: true, seen: seenFlag(false) });
-    pickUp();
-    press("x");
+    run();
+    press("Escape");
     expect(document.querySelector("#intro")).toBeNull();
+    expect(animated()).toBe(0);
   });
 });
 

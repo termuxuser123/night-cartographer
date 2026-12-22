@@ -202,11 +202,15 @@ table { border-collapse: collapse; width: 100%; }
 #term p { margin: .5rem 0; max-width: 70ch; }
 #cursor, #cursor-term { animation: blink 1s steps(1) infinite; }
 #answer { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); background: var(--paper); border: 3px solid var(--ink); padding: .5rem 1.2rem; font: 700 20px var(--font); white-space: nowrap; }
-#start { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 16px; width: min(92vw, 640px); padding: 14px 16px; background: #2e4a3fe6; border: 3px solid var(--ink); box-shadow: 0 10px 24px #00000080; }
-#start button { background: var(--paper); color: var(--ink); border: 3px solid var(--ink); padding: .5rem 1.2rem; font: 700 18px var(--font); white-space: nowrap; }
-#start button:hover { background: var(--hi); }
-#start .primary { background: var(--hi); box-shadow: 4px 4px 0 var(--ink); }
+#term .prompt { margin-top: 1.5rem; }
+#term .hint { font-size: 13px; color: #37b873; margin-top: -.1rem; }
+#term.ran #cursor-term { animation: none; }
+#start { position: absolute; left: 6vw; right: 6vw; bottom: 72px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+#start button { font: 700 18px var(--font); white-space: nowrap; }
+#start .primary { background: var(--hi); color: var(--ink); border: 3px solid var(--ink); padding: .5rem 1.2rem; box-shadow: 4px 4px 0 var(--ink); }
 #start .primary:hover { background: #fff3a8; }
+#start .plain { background: none; border: 0; padding: .5rem 0; font-weight: 400; font-size: 16px; color: #37b873; text-decoration: underline; text-underline-offset: 3px; }
+#start .plain:hover { color: var(--green); }
 #intro.waiting *, #intro.waiting ::before { animation: none !important; }
 #intro.waiting [data-skip-hint] { display: none; }
 .intro-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 8px 14px; background: #050608d9; }
@@ -265,7 +269,8 @@ table { border-collapse: collapse; width: 100%; }
   #machine img { width: 36px; height: 56px; }
   #stage svg { width: auto; height: 62vh; }
   #answer { bottom: 96px; }
-  #start { bottom: 84px; flex-direction: column; align-items: stretch; }
+  #start { bottom: 84px; flex-direction: column; align-items: stretch; gap: 4px; }
   #start button { white-space: normal; }
+  #start .plain { text-align: left; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before { animation: none !important; transition: none !important; } }

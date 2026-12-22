@@ -34,16 +34,26 @@ export function joinWords(parts: readonly string[]): string {
 
 const repeatedFailures = (report: Report): Incident[] => report.summary.incidents.filter((i) => i.kind === "failure" && i.lostRuns >= REPEAT_LIMIT);
 
-/** "37 PRs to review, 5 calls for you, and 38 runs lost to one error", without the zeros. */
-export function tally(report: Report): string {
+/** Whether the verdict and its reason already name the lost runs, as "38 runs were lost to the same error". */
+export function saysLostRuns({ summary }: Report): boolean {
+  const { lostRuns } = summary.counts;
+  return lostRuns > 0 && new RegExp(`\\b${lostRuns} runs?\\b`).test(`${summary.verdict} ${summary.reason}`);
+}
+
+/**
+ * "37 PRs to review, 5 calls for you, and 38 runs lost to one error", without the zeros.
+ * With `leaveOutLost` the lost runs are dropped (for a line that sits next to one that says them), leaving "37 PRs to review, 5 calls for you".
+ */
+export function tally(report: Report, leaveOutLost = false): string {
   const { prs, yourCall, lostRuns } = report.summary.counts;
   const [failure, ...others] = repeatedFailures(report);
   const oneError = others.length === 0 && failure?.lostRuns === lostRuns ? " to one error" : "";
-  return joinWords([
+  const counts = [
     ...(prs === 0 ? [] : [`${plural(prs, "PR")} to review`]),
     ...(yourCall === 0 ? [] : [`${plural(yourCall, "call")} for you`]),
-    ...(lostRuns === 0 ? [] : [`${plural(lostRuns, "run")} lost${oneError}`]),
-  ]);
+  ];
+  if (leaveOutLost) return counts.join(", ");
+  return joinWords([...counts, ...(lostRuns === 0 ? [] : [`${plural(lostRuns, "run")} lost${oneError}`])]);
 }
 
 function openingLine(report: Report): string {

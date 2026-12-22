@@ -894,16 +894,22 @@
 		return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1) ?? ""}`;
 	}
 	const repeatedFailures = (report) => report.summary.incidents.filter((i) => i.kind === "failure" && i.lostRuns >= 3);
-	/** "37 PRs to review, 5 calls for you, and 38 runs lost to one error", without the zeros. */
-	function tally(report) {
+	/** Whether the verdict and its reason already name the lost runs, as "38 runs were lost to the same error". */
+	function saysLostRuns({ summary }) {
+		const { lostRuns } = summary.counts;
+		return lostRuns > 0 && new RegExp(`\\b${lostRuns} runs?\\b`).test(`${summary.verdict} ${summary.reason}`);
+	}
+	/**
+	* "37 PRs to review, 5 calls for you, and 38 runs lost to one error", without the zeros.
+	* With `leaveOutLost` the lost runs are dropped (for a line that sits next to one that says them), leaving "37 PRs to review, 5 calls for you".
+	*/
+	function tally(report, leaveOutLost = false) {
 		const { prs, yourCall, lostRuns } = report.summary.counts;
 		const [failure, ...others] = repeatedFailures(report);
 		const oneError = others.length === 0 && failure?.lostRuns === lostRuns ? " to one error" : "";
-		return joinWords([
-			...prs === 0 ? [] : [`${plural(prs, "PR")} to review`],
-			...yourCall === 0 ? [] : [`${plural(yourCall, "call")} for you`],
-			...lostRuns === 0 ? [] : [`${plural(lostRuns, "run")} lost${oneError}`]
-		]);
+		const counts = [...prs === 0 ? [] : [`${plural(prs, "PR")} to review`], ...yourCall === 0 ? [] : [`${plural(yourCall, "call")} for you`]];
+		if (leaveOutLost) return counts.join(", ");
+		return joinWords([...counts, ...lostRuns === 0 ? [] : [`${plural(lostRuns, "run")} lost${oneError}`]]);
 	}
 	function openingLine(report) {
 		const { verdict, reason } = report.summary;
@@ -1227,15 +1233,19 @@
 	}
 	/** The plain copies, always one click away. */
 	const plainLinks = ({ report, onboarding }) => [...report === null ? [] : [`<a class="tool" href="${esc(report)}">Plain report</a>`], ...onboarding === null ? [] : [`<a class="tool" href="${esc(onboarding)}">Onboarding</a>`]].join("");
+	/** The command the visitor hands over with; it waits at the prompt, typed by nobody. */
+	const COMMAND = "handover";
+	const PROMPT_HINT = "Press Enter to hand over · Esc to skip to the report";
 	function terminalHtml(report) {
 		const { verdict, reason } = report.summary;
 		const shift = shiftText(report);
-		const all = tally(report);
+		const all = tally(report, saysLostRuns(report));
 		return [
 			`<h1>night-cartographer${shift === "" ? "" : ` · shift ${shift}`} · 1 message</h1>`,
 			`<p>${esc(verdict)} ${esc(reason)}</p>`,
 			all === "" ? "" : `<p>${esc(all)}.</p>`,
-			`<p class="prompt">&gt; <span id="typed"></span><span id="cursor-term">_</span></p>`
+			`<p class="prompt">&gt; <span id="typed">${COMMAND}</span><span id="cursor-term">_</span></p>`,
+			`<p class="hint" id="term-hint">${PROMPT_HINT}</p>`
 		].join("");
 	}
 	// src/page/desk.ts
@@ -1478,13 +1488,13 @@
 			}
 		};
 	}
-	const COMMAND = "handover";
-	const TYPE_FROM = 1300;
-	const TYPE_EVERY = 110;
-	const ZOOM_AT = 2500;
-	const SUNRISE_AT = 3e3;
-	const RING_AT = 6400;
-	const INTRO_MS = 8800;
+	const ZOOM_AT = 500;
+	const SUNRISE_AT = 1e3;
+	const RING_AT = 4400;
+	/** The phone rings this long before it shows a missed call. */
+	const MISSED_MS = 3e4;
+	const CONNECTED_TEXT = "CONNECTED · WILLIAM A., NIGHT DESK";
+	const MISSED_TEXT = "1 missed call";
 	const fade = (from, to) => [{ opacity: from }, { opacity: to }];
 	const move = (from, to) => [{ transform: from }, { transform: to }];
 	/** What moves at sunrise: element, frames, delay and duration in ms. */
@@ -1677,6 +1687,36 @@
 			fill: "forwards"
 		});
 	}
+	/** How the camera frames the monitor's screen (`box`) in a window of `width` by `height`. An empty box, as in a page not laid out, gets a plain 4x. */
+	function zoomTarget(box, width, height) {
+		const origin = {
+			x: box.left + box.width / 2,
+			y: box.top + box.height / 2
+		};
+		return {
+			scale: box.width > 0 && box.height > 0 ? Math.min(width / box.width, height / box.height) : 4,
+			origin,
+			shift: {
+				x: width / 2 - origin.x,
+				y: height / 2 - origin.y
+			}
+		};
+	}
+	/** The camera moves from the desk into the monitor. */
+	function enterMonitor(intro, stage) {
+		const { scale, origin, shift } = zoomTarget(intro.querySelector("#monitor-screen")?.getBoundingClientRect() ?? {
+			left: 0,
+			top: 0,
+			width: 0,
+			height: 0
+		}, window.innerWidth, window.innerHeight);
+		stage.style.transformOrigin = `${origin.x}px ${origin.y}px`;
+		stage.animate([{ transform: "none" }, { transform: `translate(${shift.x}px, ${shift.y}px) scale(${scale})` }], {
+			duration: 700,
+			easing: "ease-in",
+			fill: "forwards"
+		});
+	}
 	/** The scene's clock hands, set still (not animated) to where the shift began. */
 	function setHands(stage, start, end) {
 		const { from } = clockTurn(start, end);
@@ -1705,77 +1745,118 @@
 		const endShift = clockOf(report.facts.end, report);
 		setHands(stage, startShift, endShift);
 		let over = false;
-		let timers = [];
+		let ringing = false;
+		let answered = false;
+		const timers = [];
+		const later = (ms, run) => {
+			timers.push(setTimeout(run, ms));
+		};
 		const finish = () => {
 			if (over) return;
 			over = true;
 			for (const timer of timers) clearTimeout(timer);
 			doc.removeEventListener("keydown", onKey, true);
 			doc.removeEventListener("click", onClick, true);
+			sound.play((s) => s.ringStop());
+			intro.remove();
+			onDone();
+		};
+		/** The phone starts to ring, and keeps on until it is answered or 30 s pass. */
+		const ring = () => {
+			ringing = true;
+			intro.classList.add("ringing");
+			setText(stage, "#phone-count", "1");
+			answer.hidden = false;
+			sound.play((s) => s.ringStart());
+			later(MISSED_MS, () => {
+				if (answered) return;
+				intro.classList.remove("ringing");
+				const count = stage.querySelector("#phone-count");
+				count?.setAttribute("font-size", "10");
+				count?.setAttribute("x", "224");
+				setText(stage, "#phone-count", MISSED_TEXT);
+				sound.play((s) => s.ringStop());
+			});
+		};
+		/** Picks up: the ring stops, a beep, the camera goes into the monitor, CONNECTED for a beat, then the desk. */
+		const pickUp = () => {
+			if (over || !ringing || answered) return;
+			answered = true;
+			intro.classList.remove("ringing");
+			answer.hidden = true;
 			sound.play((s) => {
 				s.ringStop();
 				s.beep();
 			});
-			intro.remove();
-			onDone();
+			const toDesk = () => {
+				intro.animate(fade(1, 0), {
+					duration: 400,
+					easing: "ease-out",
+					fill: "forwards"
+				});
+				later(400, finish);
+			};
+			if (calm) {
+				toDesk();
+				return;
+			}
+			enterMonitor(intro, stage);
+			sound.play((s) => s.zoom("in"));
+			later(700, () => {
+				setText(stage, "#mon-call", CONNECTED_TEXT);
+				for (const id of ["#mon-who", "#mon-prompt"]) stage.querySelector(id)?.setAttribute("opacity", "0");
+			});
+			later(1300, toDesk);
 		};
-		const isControl = (target) => target instanceof Element && target.closest("[data-mute], a") !== null;
 		const onKey = (event) => {
-			if ([
-				"Tab",
-				"Shift",
-				"Control",
-				"Alt",
-				"Meta"
-			].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
-			if (isControl(event.target) && (event.key === "Enter" || event.key === " ")) return;
-			event.preventDefault();
-			event.stopPropagation();
-			finish();
+			if (event.ctrlKey || event.metaKey || event.altKey) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				finish();
+			} else if (event.key === "Enter" && !(event.target instanceof Element && event.target.closest("a, button"))) {
+				event.preventDefault();
+				pickUp();
+			}
 		};
 		const onClick = (event) => {
-			if (isControl(event.target)) return;
-			event.stopPropagation();
-			finish();
+			const target = event.target instanceof Element ? event.target : null;
+			if (target?.closest("#answer, #phone")) {
+				event.stopPropagation();
+				pickUp();
+			} else if (target?.closest("[data-skip-hint]")) {
+				event.stopPropagation();
+				finish();
+			}
 		};
-		const steps = [
-			...[...COMMAND].map((_, i) => [TYPE_FROM + i * TYPE_EVERY, () => setText(term, "#typed", COMMAND.slice(0, i + 1))]),
-			[ZOOM_AT, () => {
-				leaveTerminal(intro, term);
-				sound.play((s) => s.zoom("out"));
-			}],
-			[SUNRISE_AT, () => {
-				for (const [selector, frames, delay, duration] of sunriseSteps(startShift, endShift)) animate(stage, selector, frames, delay, duration);
-				sound.play((s) => {
-					s.blinds(.9);
-					s.birds(6, 3);
-				});
-			}],
-			[3200, () => {
-				term.hidden = true;
-			}],
-			[RING_AT, () => {
-				intro.classList.add("ringing");
-				setText(stage, "#phone-count", "1");
-				answer.hidden = false;
-				sound.play((s) => s.ringStart());
-			}],
-			[INTRO_MS, finish]
-		];
 		return {
 			play() {
 				if (over) return;
 				intro.classList.remove("waiting");
-				if (calm) {
-					intro.animate(fade(1, 0), {
-						duration: 400,
-						easing: "ease-out",
-						fill: "forwards"
-					});
-					timers = [setTimeout(finish, 400)];
-				} else timers = steps.map(([at, run]) => setTimeout(run, at));
+				term.classList.add("ran");
+				term.querySelector("#term-hint")?.remove();
 				doc.addEventListener("keydown", onKey, true);
 				doc.addEventListener("click", onClick, true);
+				if (calm) {
+					term.hidden = true;
+					ring();
+					return;
+				}
+				later(ZOOM_AT, () => {
+					leaveTerminal(intro, term);
+					sound.play((s) => s.zoom("out"));
+				});
+				later(SUNRISE_AT, () => {
+					for (const [selector, frames, delay, duration] of sunriseSteps(startShift, endShift)) animate(stage, selector, frames, delay, duration);
+					sound.play((s) => {
+						s.blinds(.9);
+						s.birds(6, 3);
+					});
+				});
+				later(1200, () => {
+					term.hidden = true;
+				});
+				later(RING_AT, ring);
 			},
 			skip: finish
 		};
@@ -1887,10 +1968,10 @@
 			seen.write();
 			open();
 		});
-		const pickUp = intro.querySelector("#pickup");
+		const runHandover = intro.querySelector("#run-handover");
 		const skipToReport = intro.querySelector("#skip-report");
 		if (controls === null) return true;
-		if (pickUp === null || skipToReport === null) {
+		if (runHandover === null || skipToReport === null) {
 			controls.play();
 			return true;
 		}
@@ -1915,10 +1996,10 @@
 				begin();
 			}
 		};
-		pickUp.addEventListener("click", begin);
+		runHandover.addEventListener("click", begin);
 		skipToReport.addEventListener("click", skip);
 		doc.addEventListener("keydown", onKey, true);
-		pickUp.focus();
+		runHandover.focus();
 		return true;
 	}
 	// src/page/main.ts

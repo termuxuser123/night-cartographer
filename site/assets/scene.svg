@@ -206,9 +206,9 @@
     </g>
     <g id="monitor-day" opacity="0" font-family="Courier New, monospace" font-size="16" fill="#49f28f" filter="url(#textglow)">
       <text x="644" y="318">GOOD MORNING · HANDED OVER <tspan id="scene-end"></tspan></text>
-      <text x="644" y="380">1 CALL WAITING</text>
-      <text x="644" y="408">WILLIAM A., NIGHT DESK</text>
-      <text x="644" y="500">&gt; pick up the phone<tspan id="cursor">_</tspan></text>
+      <text id="mon-call" x="644" y="380">1 CALL WAITING</text>
+      <text id="mon-who" x="644" y="408">WILLIAM A., NIGHT DESK</text>
+      <text id="mon-prompt" x="644" y="500">&gt; pick up the phone<tspan id="cursor">_</tspan></text>
     </g>
     <rect x="626" y="288" width="368" height="232" rx="8" fill="url(#scanlines)"/>
     <rect x="626" y="288" width="368" height="232" rx="8" fill="none" stroke="#000" stroke-opacity="0.5" stroke-width="6"/>
