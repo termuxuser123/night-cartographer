@@ -2,6 +2,10 @@
 
 Live handover page: https://termuxuser123.github.io/night-cartographer/
 
+- SonarQube Cloud (this repo, quality gate on main): https://sonarcloud.io/project/overview?id=usg-ishimura_night-cartographer
+- The repo the agents fixed overnight: https://github.com/antonyjoseph2111/actual (PRs #36–#72; the agents never merge)
+- The 6-hour run log: `runs/2026-12-22/` (see its [README](runs/2026-12-22/README.md))
+
 Every night, agents re-check your codebase and onboarding docs, catch bugs where modules disagree, and verify every fix with tests and SonarQube — anything they can't verify goes to a human.
 
 ## Trust contract
@@ -28,10 +32,49 @@ Every night, agents re-check your codebase and onboarding docs, catch bugs where
 | Check | Command / Link |
 |---|---|
 | **Pull-the-plug crash recovery** | `./scripts/pull-the-plug.sh` — kills the worker mid-job, restarts, asserts `PASS` with zero duplicate side effects |
-| **Tamper-evident 6h+ log & Omega stores** | `./scripts/verify-log.sh --data data --run-store .omega/runs.json --min-hours 6` |
+| **Tamper-evident 6h+ log & Omega stores** | `npm ci && npm run build && node dist/verify-log.js --data runs/2026-12-22 --run-store runs/2026-12-22/omega/runs.json` (expected: all 6 stores PASS, 1146 lines) |
 | **Single journaled Tirion step** | `./scripts/tirion-smoke.sh` |
 | **Deterministic morning report** | `nightshift report --data data` → `morning-<date>.md`, `morning-<date>.json` (linked via `runLogHash`), `onboarding.md` |
 | **Built with** | **Tirion** (coding/audit agent) + **Omega** (`@future-agi/omega-core` durable runs, work queue, sagas, subagent supervisor) + **SonarQube Cloud** |
+
+## The night of Dec 22, 2026
+
+- Ran 05:44–13:44 IST (8h 00m) unattended and ended by itself. The Omega durable run succeeded.
+- 37 PRs opened (#36–#72). 22 passed the SonarQube gate: 19 on their own, 3 (#51–#53) after a human restarted CI. 15 got no verdict in time. 5 issues were left for a human ("your call"), with the agent's reasons.
+- The handover page and `runs/2026-12-22/morning-2026-12-22.md` are the agent's own morning report.
+
+## What went wrong (and what we changed)
+
+1. **Dec 21: the first run crashed at 5h59m: the disk filled up.** Each fix ran in a git worktree that was never removed (~87 GB). Fixed in PR #10: worktree cleanup, a 25 GiB disk check before the run, a low-disk hold. That night's data is kept, but it is not the submitted log.
+2. **Dec 22, 02:33–08:33 IST: GitHub auto-disabled Actions on the fork**, so PRs got no CI. 15 PRs ran out of time waiting for a verdict.
+3. **Dec 22, 10:50–12:00: 38 fixes failed with the same provider error** (the model's reply stopped before it answered). The worker kept starting new fixes: 47.5% of the 80-run budget was lost, and the budget ran out at 12:00, with 20 fixes still waiting. The fallback model only switches in on usage limits, so it never started. The morning report says this itself ("I should've stopped after three").
+4. **The first morning report overclaimed** in places. PR #12 fixed the report code and regenerated it from the same data; the original is kept in `runs/2026-12-22/original-report/`. Nothing in the log was edited.
+
+## What a human did
+
+No human touched the code or the agents during the run. Two actions, both logged in `runs/human-actions.jsonl`: re-enabled GitHub Actions on the fork (about 08:30 IST), and closed and reopened PRs #36–#53 (08:33–08:35) to restart their CI (run by Claude Code with the human's approval).
+
+## What the Mapper found
+
+It checked 205 claims from Actual's docs and code (178 verified, 27 not verified, each with its reason), found 3 docs-vs-code contradictions and 1 broken docs link. Example: the docs say `trustedAuthProxies` defaults to `trustedProxies`; the code's default is `[]`, and the fallback uses `??`, which never fires for an empty list. (Found by the Mapper and its verifier; we didn't report it upstream.) One of the 3 contradictions (`ACTUAL_DATA_DIR`) is a false positive: the two sides describe different cases.
+
+## What we'd fix next
+
+- Stop after a few identical failures (circuit breaker) and don't spend budget on provider errors.
+- Switch to the fallback model on provider errors, not only on usage limits.
+- The Mapper's verifier can't cite files in `node_modules` when dependencies aren't installed (4 claims), and it compared two different cases once (the false positive above).
+
+## Running it on a private repo
+
+The live page is public because this demo runs on a public open-source repo. For a private repo, don't publish it: the report contains security triage and internal code details. Download the `site/` artifact from CI, or host it behind your company's login.
+
+## Tools we used
+
+- **Tirion**: wrote the product code, from prompts.
+- **Omega** (`@future-agi/omega-core`): durable runs, work queue, sagas, subagent supervisor.
+- **SonarQube Cloud**: quality gate on this repo and on every fix PR.
+- **Claude Code** (Anthropic): planning, writing the prompts for Tirion, reviewing Tirion's code, watching the run, the design mockup, and the art (William and the desk scene).
+- Courier Prime font (SIL Open Font License, in `site/assets/fonts/`).
 
 ## CLI commands
 
