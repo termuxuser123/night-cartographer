@@ -2,6 +2,7 @@ import { prNumbersIn } from "../report/human-actions.js";
 import { REPEAT_LIMIT } from "../report/summary.js";
 import { formatClock, formatSpan, plural } from "../report/text.js";
 import type { Incident, Report } from "./report.js";
+import { signoffFor } from "./signoffs.js";
 
 /** William's lines, all from the report: the fact first in plain words, then at most one short aside. */
 
@@ -14,7 +15,7 @@ export interface Stop {
   readonly on: string;
 }
 
-export const MAX_STOPS = 6;
+export const MAX_STOPS = 7;
 
 export const isBadNight = (report: Report): boolean => /bad|rough/i.test(report.summary.verdict);
 
@@ -102,7 +103,7 @@ function yourCallLine({ facts: { forYouToDecide } }: Report): string | undefined
   return `${start} I think ${n === 1 ? "it's a false alarm" : "they're false alarms"}, but that's your call.`;
 }
 
-/** The stops that have something to say, always ending with the sign-off. */
+/** The stops that have something to say, always ending with one sign-off line and then the catchphrase. */
 export function tourOf(report: Report): Stop[] {
   const stops: { say: string | undefined; mood: Mood; on: string }[] = [
     { say: openingLine(report), mood: moodOf(report).mood, on: "postcard" },
@@ -110,6 +111,7 @@ export function tourOf(report: Report): Stop[] {
     { say: incidentLine(report), mood: "sheepish", on: "around" },
     { say: humanLine(report), mood: "sip", on: "human" },
     { say: yourCallLine(report), mood: "neutral", on: "your-call" },
+    { say: signoffFor(report.date, isBadNight(report)), mood: isBadNight(report) ? "sheepish" : "sip", on: "postcard" },
     { say: "Welp, time to sleep!", mood: "yawn", on: "postcard" },
   ];
   return stops.flatMap(({ say, mood, on }) => (say === undefined ? [] : [{ say, mood, on }]));

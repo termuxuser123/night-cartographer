@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clockTurn, handAngles, INTRO_MS } from "./intro.js";
+import { ANY_NIGHT, BAD_NIGHT, lineFor, quipFor } from "./signoffs.js";
 import type { Sfx } from "./sound.js";
 import { startPage, type StartOptions } from "./start.js";
 import { dec22 } from "./test-report.js";
@@ -137,7 +138,7 @@ describe("the tour", () => {
       seen.push(document.querySelector(".lit")?.id ?? "");
       $("#next").click();
     }
-    expect(seen).toEqual(["postcard", "look-first", "around", "human", "your-call", "postcard"]);
+    expect(seen).toEqual(["postcard", "look-first", "around", "human", "your-call", "postcard", "postcard"]);
     expect(dimmed()).toBe(false);
     expect($("#face").hasAttribute("disabled")).toBe(false);
   });
@@ -161,6 +162,8 @@ describe("the tour", () => {
     else press(how);
     expect([mode(), dimmed()]).toEqual(["reading", false]);
     $("#face").click();
+    expect(mode()).toBe("chat");
+    $("#replay").click();
     expect(mode()).toBe("tour");
   });
 
@@ -189,6 +192,115 @@ describe("the tour", () => {
     expect(dimmed()).toBe(false);
     $("#nav").click();
     expect(text("#next")).toBe("Resume");
+  });
+});
+
+describe("the sign-off and the portrait quips", () => {
+  const face = (): string => document.querySelector("#face img")?.getAttribute("src") ?? "";
+  const lastStop = (): string => {
+    while (text("#next") !== "Finish") $("#next").click();
+    return text("#live");
+  };
+
+  it("says one date-picked bad-night line at the end of the tour, before the catchphrase", () => {
+    start();
+    const said: string[] = [];
+    while (mode() === "tour") {
+      said.push(text("#live"));
+      $("#next").click();
+    }
+    expect(said.slice(-2)).toEqual([lineFor(BAD_NIGHT, "2026-12-22"), "Welp, time to sleep!"]);
+    expect(ANY_NIGHT).not.toContain(said.at(-2));
+  });
+
+  it("is the same line every time the page is made again", () => {
+    start();
+    const first = $("#view").innerHTML;
+    document.body.innerHTML = (site("index.html").split("<body>")[1] ?? "").replace(/<script.*<\/script>/g, "");
+    start();
+    expect($("#view").innerHTML).toBe(first);
+    expect(lastStop()).toBe("Welp, time to sleep!");
+  });
+
+  it("is labelled for people who cannot see it, and reachable by keyboard", () => {
+    start();
+    expect($("#face").tagName).toBe("BUTTON");
+    expect($("#face").getAttribute("aria-label")).toBe("Talk to William");
+    expect($("#face").hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("cycles through the any-night pool from the date's place, and swaps neutral and sip faces", () => {
+    start();
+    $("#skip").click();
+    const said: string[] = [];
+    const faces: string[] = [];
+    for (let i = 0; i < ANY_NIGHT.length + 1; i++) {
+      $("#face").click();
+      said.push(text("#live"));
+      faces.push(face());
+    }
+    expect(said).toEqual(Array.from({ length: ANY_NIGHT.length + 1 }, (_, n) => quipFor("2026-12-22", n)));
+    expect(said.at(-1)).toBe(said[0]);
+    expect(mode()).toBe("chat");
+    expect(faces.slice(0, 2).map((f) => f.split("/").at(-1)?.split("-")[0])).toEqual(["neutral", "sip"]);
+    expect(text("#line")).toBe(said.at(-1));
+  });
+
+  it("works from the keyboard, with Enter on the portrait", () => {
+    start();
+    $("#skip").click();
+    expect(press("Enter", $("#face"))).toBe(false);
+    expect(text("#live")).toBe(quipFor("2026-12-22", 0));
+    press("Enter", $("#face"));
+    expect(text("#live")).toBe(quipFor("2026-12-22", 1));
+    press("a", $("#face"));
+    expect(text("#live")).toBe(quipFor("2026-12-22", 1));
+    expect(press("Enter")).toBe(true);
+    expect(press("s")).toBe(true);
+    expect(mode()).toBe("chat");
+  });
+
+  it("does nothing while the tour is running", () => {
+    start();
+    expect($("#face").hasAttribute("disabled")).toBe(true);
+    const before = [text("#live"), face(), mode()];
+    $("#face").click();
+    press("Enter", $("#face"));
+    expect([text("#live"), face(), mode()]).toEqual(before);
+    $("#next").click();
+    $("#face").click();
+    expect(text("#live")).toContain("PR #52");
+  });
+
+  it("does nothing during the cola game", () => {
+    start();
+    $("#skip").click();
+    $("#machine").click();
+    const before = text("#live");
+    $("#face").click();
+    expect([text("#live"), mode()]).toEqual([before, "game"]);
+  });
+
+  it("closes back to reading, and the cola machine still works from it", () => {
+    start();
+    $("#skip").click();
+    $("#face").click();
+    $("#machine").click();
+    expect(mode()).toBe("game");
+    $("#leave").click();
+    $("#face").click();
+    $("#close").click();
+    expect([mode(), document.activeElement?.id, dimmed()]).toEqual(["reading", "face", false]);
+    expect(text("#live")).toBe("");
+  });
+
+  it("starts the tour again from the box", () => {
+    start();
+    $("#skip").click();
+    $("#face").click();
+    $("#replay").click();
+    expect([mode(), text("#live")]).toEqual(["tour", expect.stringContaining("Rough night")]);
+    expect(document.activeElement?.id).toBe("next");
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dec22, decision, humanAction, incident, quietNight, withSummary } from "./test-report.js";
 import type { Report } from "./report.js";
+import { ANY_NIGHT, BAD_NIGHT } from "./signoffs.js";
 import { joinWords, MAX_STOPS, moodOf, tourOf } from "./tour.js";
 
 const says = (report: Report): string[] => tourOf(report).map((s) => s.say);
@@ -14,8 +15,10 @@ describe("the tour of 22 December", () => {
       "From 10:50 to 12:00, 38 fixes failed with the same error. I should've stopped after three. My bad.",
       "A human switched CI back on at 08:30 and restarted CI on 18 PRs at 08:33. Nothing else is on the human log.",
       "5 issues I didn't fix on purpose. I think 2 of them are false alarms, but that's your call.",
+      expect.any(String),
       "Welp, time to sleep!",
     ]);
+    expect(BAD_NIGHT).toContain(says(dec22()).at(-2));
     expect(tourOf(dec22())).toHaveLength(MAX_STOPS);
     expect(moodOf(dec22())).toEqual({ mood: "frazzled", eyebags: 3 });
   });
@@ -25,7 +28,8 @@ describe("other nights", () => {
   const { counts } = quietNight().summary;
 
   it("skips stops without a fact", () => {
-    expect(says(quietNight())).toEqual(["A quiet night. I didn't try any SonarQube issues.", "Welp, time to sleep!"]);
+    expect(says(quietNight())).toEqual(["A quiet night. I didn't try any SonarQube issues.", expect.any(String), "Welp, time to sleep!"]);
+    expect(ANY_NIGHT).toContain(says(quietNight()).at(-2));
     expect(moodOf(quietNight())).toEqual({ mood: "neutral", eyebags: 2 });
   });
 

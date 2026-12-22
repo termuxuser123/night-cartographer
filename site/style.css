@@ -117,7 +117,7 @@ pre { margin: 0; padding: 10px; background: #fffaf0; border: 1px solid #c9b487; 
 #machine:hover { filter: brightness(1.2); }
 #cans { display: flex; gap: 4px; flex: 1; }
 #cans img { animation: drop .45s cubic-bezier(.5, 0, .8, .6); }
-[data-mode="tour"] :is(.game, #machine, #cans), [data-mode="game"] :is(.tour, #machine, #cans), [data-mode="reading"] .talk { display: none; }
+[data-mode="tour"] :is(.game, .chat, #machine, #cans), [data-mode="game"] :is(.tour, .chat, #machine, #cans), [data-mode="chat"] :is(.tour, .game), [data-mode="reading"] .talk, [data-mode="reading"] .chat { display: none; }
 #dock[data-mode="reading"] { padding: 6px 22px; }
 [data-mode="reading"] #face { width: 70px; height: 70px; }
 @keyframes drop { 0% { transform: translateY(-46px); } 70% { transform: none; } 85% { transform: translateY(-7px); } }
@@ -166,6 +166,7 @@ pre { margin: 0; padding: 10px; background: #fffaf0; border: 1px solid #c9b487; 
   #face { width: 70px; height: 70px; }
   [data-mode="reading"] #face { width: 56px; height: 56px; }
   #machine img { width: 36px; height: 56px; }
+  [data-mode="chat"] :is(#machine, #cans) { display: none; }
   #line { font-size: 18px; min-height: 76px; margin: 4px 0 6px; }
   .btn { padding: 5px 9px; }
   #stage svg { width: auto; height: 62vh; }

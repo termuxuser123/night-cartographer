@@ -2,6 +2,7 @@ import { INVITE, play, type Hand } from "./cola.js";
 import { deskHtml, facePath, navHtml } from "./render.js";
 import type { Report } from "./report.js";
 import { sectionsOf } from "./sections.js";
+import { quipFor } from "./signoffs.js";
 import type { Sound } from "./sound.js";
 import { moodOf, tourOf, type Mood } from "./tour.js";
 
@@ -20,7 +21,8 @@ export interface Desk {
   startTour(): void;
 }
 
-type Mode = "tour" | "reading" | "game";
+/** "chat" is reading with William's box open on a portrait quip. */
+type Mode = "tour" | "reading" | "game" | "chat";
 
 const MAX_CANS = 6;
 const TYPE_MS = 24;
@@ -45,6 +47,7 @@ export function setUpDesk(doc: Document, { report, sound, calm, random }: DeskOp
   let at = 0;
   let paused = false;
   let rounds = 0;
+  let quips = 0;
   let typing: ReturnType<typeof setInterval> | undefined;
   let full = "";
 
@@ -75,7 +78,7 @@ export function setUpDesk(doc: Document, { report, sound, calm, random }: DeskOp
   const setMode = (to: Mode): void => {
     mode = to;
     dock.dataset["mode"] = to;
-    face.toggleAttribute("disabled", to !== "reading");
+    face.toggleAttribute("disabled", to !== "reading" && to !== "chat");
   };
   const markTab = (id: string): void => {
     for (const tab of nav.querySelectorAll("a")) {
@@ -154,13 +157,32 @@ export function setUpDesk(doc: Document, { report, sound, calm, random }: DeskOp
     read();
     machine.focus();
   };
+  /** The next any-night line in the box. It never touches a tour or a game that is running. */
+  const quip = (): void => {
+    if (mode !== "reading" && mode !== "chat") return;
+    setMode("chat");
+    showFace(quips % 2 === 0 ? "neutral" : "sip");
+    say(quipFor(report.date, quips));
+    quips += 1;
+  };
 
   back.addEventListener("click", () => go(Math.max(0, at - 1)));
   next.addEventListener("click", forward);
   find("#skip").addEventListener("click", finish);
-  face.addEventListener("click", () => {
+  face.addEventListener("click", quip);
+  face.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    // Stops the click the browser would add to this key, so the line is not said twice.
+    event.preventDefault();
+    quip();
+  });
+  find("#replay").addEventListener("click", () => {
     go(0);
     next.focus();
+  });
+  find("#close").addEventListener("click", () => {
+    read();
+    face.focus();
   });
   machine.addEventListener("click", startGame);
   find("#leave").addEventListener("click", leaveGame);
@@ -187,7 +209,7 @@ export function setUpDesk(doc: Document, { report, sound, calm, random }: DeskOp
     return true;
   };
   doc.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || mode === "reading") return;
+    if (event.ctrlKey || event.metaKey || event.altKey || mode === "reading" || mode === "chat") return;
     const key = event.key.toLowerCase();
     const onControl = event.target instanceof Element && event.target.closest("a, button, summary") !== null;
     if (mode === "game" ? gameKey(key) : tourKey(key, onControl)) event.preventDefault();

@@ -817,6 +817,35 @@
 			section("docs", "Docs vs code", "Docs vs code", docsRows(report), `From ${plural(report.facts.claims.checked, "checked claim")}. I open no PR for these.`)
 		].filter((s) => s.count > 0);
 	}
+	// src/page/signoffs.ts
+	/** William's sign-off lines, copied from guard/SIGNOFFS.md. Flavour only: no numbers, no claims about the night. */
+	const ANY_NIGHT = [
+		"Whoever ordered the new night-shift uniforms picked the ugliest shade of violet I've ever seen.",
+		"I left the terminal logs on your desk. And no, I didn't touch the breakroom pizza. It's been sitting there since 1987.",
+		"Anyway, William signing off. I'm clocking out before the day crew starts asking weird questions.",
+		"The coffee machine and I are no longer on speaking terms.",
+		"If anyone asks, the chair was already broken.",
+		"I watered the plant. It's plastic. We both needed it."
+	];
+	const BAD_NIGHT = [
+		"I'd stay and explain, but it's all in the log. Every bit of it. Sorry.",
+		"I've had better nights. The plant has had better nights.",
+		"Read the red ones first. Then maybe a coffee. Then the rest."
+	];
+	/** A whole number from the night's date, the same every time the report is regenerated. */
+	function dateSeed(date) {
+		let seed = 0;
+		for (const char of date) seed = seed * 31 + char.charCodeAt(0) >>> 0;
+		return seed;
+	}
+	/** The line at `offset` steps from the night's own place in the pool. */
+	function lineFor(pool, date, offset = 0) {
+		return pool[(dateSeed(date) + offset) % pool.length] ?? "";
+	}
+	/** The one sign-off line: from the bad pool after a bad night, else from the any-night pool. */
+	const signoffFor = (date, bad) => lineFor(bad ? BAD_NIGHT : ANY_NIGHT, date);
+	/** The `n`th portrait quip (from 0), cycling through the any-night pool. */
+	const quipFor = (date, n) => lineFor(ANY_NIGHT, date, n);
 	// src/page/tour.ts
 	const isBadNight = (report) => /bad|rough/i.test(report.summary.verdict);
 	/** The face for the whole night, and how deep the eyebags are (1 to 3). */
@@ -897,7 +926,7 @@
 		if (falseAlarms < n) return `${start} I think ${falseAlarms} of them ${falseAlarms === 1 ? "is a false alarm" : "are false alarms"}, but that's your call.`;
 		return `${start} I think ${n === 1 ? "it's a false alarm" : "they're false alarms"}, but that's your call.`;
 	}
-	/** The stops that have something to say, always ending with the sign-off. */
+	/** The stops that have something to say, always ending with one sign-off line and then the catchphrase. */
 	function tourOf(report) {
 		return [
 			{
@@ -924,6 +953,11 @@
 				say: yourCallLine(report),
 				mood: "neutral",
 				on: "your-call"
+			},
+			{
+				say: signoffFor(report.date, isBadNight(report)),
+				mood: isBadNight(report) ? "sheepish" : "sip",
+				on: "postcard"
 			},
 			{
 				say: "Welp, time to sleep!",
@@ -1091,6 +1125,7 @@
 		let at = 0;
 		let paused = false;
 		let rounds = 0;
+		let quips = 0;
 		let typing;
 		let full = "";
 		const stopTyping = () => {
@@ -1120,7 +1155,7 @@
 		const setMode = (to) => {
 			mode = to;
 			dock.dataset["mode"] = to;
-			face.toggleAttribute("disabled", to !== "reading");
+			face.toggleAttribute("disabled", to !== "reading" && to !== "chat");
 		};
 		const markTab = (id) => {
 			for (const tab of nav.querySelectorAll("a")) {
@@ -1202,12 +1237,30 @@
 			read();
 			machine.focus();
 		};
+		/** The next any-night line in the box. It never touches a tour or a game that is running. */
+		const quip = () => {
+			if (mode !== "reading" && mode !== "chat") return;
+			setMode("chat");
+			showFace(quips % 2 === 0 ? "neutral" : "sip");
+			say(quipFor(report.date, quips));
+			quips += 1;
+		};
 		back.addEventListener("click", () => go(Math.max(0, at - 1)));
 		next.addEventListener("click", forward);
 		find("#skip").addEventListener("click", finish);
-		face.addEventListener("click", () => {
+		face.addEventListener("click", quip);
+		face.addEventListener("keydown", (event) => {
+			if (event.key !== "Enter") return;
+			event.preventDefault();
+			quip();
+		});
+		find("#replay").addEventListener("click", () => {
 			go(0);
 			next.focus();
+		});
+		find("#close").addEventListener("click", () => {
+			read();
+			face.focus();
 		});
 		machine.addEventListener("click", startGame);
 		find("#leave").addEventListener("click", leaveGame);
@@ -1237,7 +1290,7 @@
 			return true;
 		};
 		doc.addEventListener("keydown", (event) => {
-			if (event.ctrlKey || event.metaKey || event.altKey || mode === "reading") return;
+			if (event.ctrlKey || event.metaKey || event.altKey || mode === "reading" || mode === "chat") return;
 			const key = event.key.toLowerCase();
 			const onControl = event.target instanceof Element && event.target.closest("a, button, summary") !== null;
 			if (mode === "game" ? gameKey(key) : tourKey(key, onControl)) event.preventDefault();
