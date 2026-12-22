@@ -24,6 +24,8 @@ export interface RenderOptions {
   readonly opener?: string;
   readonly humanActions?: HumanActionsFile;
   readonly logChain?: LogChain;
+  /** Final SHA-256 chain hash of `run-log.jsonl`, shown under Run facts for verification. */
+  readonly runLogHash?: string;
 }
 
 /** What checking the run log's hash chain found. */
@@ -276,6 +278,15 @@ function claimLines({ claims }: NightFacts): string[] {
   ];
 }
 
+/** The startup manifest of the run (Node, omega-core, config hash), when the worker logged one. */
+function manifestLines({ manifest }: NightFacts): string[] {
+  if (manifest === undefined) return [];
+  const parts = [`Node ${manifest.nodeVersion}`];
+  if (manifest.omegaVersion !== null) parts.push(`omega-core ${manifest.omegaVersion}`);
+  if (manifest.configHash !== null) parts.push(`config \`${manifest.configHash.slice(0, 12)}\``);
+  return [`- Run manifest: ${parts.join(", ")}`];
+}
+
 function runFacts(facts: NightFacts, options: RenderOptions): string[] {
   const tz = options.timeZone;
   const t = (ms: number | undefined) => (ms === undefined ? "—" : `${formatDay(ms, tz)} ${formatClock(ms, tz)}`);
@@ -295,6 +306,8 @@ function runFacts(facts: NightFacts, options: RenderOptions): string[] {
     `- Restarts recovered: ${facts.restarts.length}`,
     ...(others === 0 ? [] : [`- Other jobs run: ${others}`]),
     `- Run log: ${plural(facts.lines, "line")} read, ${facts.unreadable} unreadable`,
+    ...(options.runLogHash === undefined ? [] : [`- Run log hash (SHA-256): \`${options.runLogHash}\``]),
+    ...manifestLines(facts),
     ...(logChain === undefined || logChain.ok || logChain.lines === 0 ? [] : [`- First problem in the run log chain: ${logChain.problems[0] ?? "unknown"}`]),
   ];
 }
