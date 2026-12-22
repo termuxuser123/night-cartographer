@@ -40,6 +40,12 @@ describe("run log", () => {
     expect(runLogEvent({ ...base, result: "plain" })).toMatchObject({ outcome: "ok", model: null, prNumber: null });
   });
 
+  it("keeps the commit a map checkout reports in the step's data", () => {
+    const base = { jobId: "j", step: "checkout", at: 0, durationMs: 1, prior: {} };
+    const event = runLogEvent({ ...base, result: { repo: "r", target: "docs", commit: "abc123" } });
+    expect(event).toMatchObject({ data: { repo: "r", target: "docs", commit: "abc123" } });
+  });
+
   it("withRunLog logs a failed step and rethrows; compensation passes through", async () => {
     const path = join(tempDir(), "log", "run.jsonl");
     let compensated = false;

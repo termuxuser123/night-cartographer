@@ -68,4 +68,77 @@ describe("startHeartbeat", () => {
     heartbeat.stop();
     expect(queue.getLiveByIdempotencyKey("job-1")?.leaseExpiresAt).toBeGreaterThan(before);
   });
+
+  it("tracks step progress separately from liveness renewals and detects stalls", () => {
+    const { queue, leaseId, advance } = leasedQueue();
+    const manual = manualTimers();
+    let clock = 10_000;
+    const heartbeat = startHeartbeat(queue, leaseId, 30, undefined, manual.timers, () => clock);
+
+    expect(heartbeat.lastProgressAt).toBe(10_000);
+    expect(heartbeat.currentStep).toBeUndefined();
+    expect(heartbeat.isStalled(5_000)).toBe(false);
+
+    // Lease renewals keep firing, but without recordProgress the step is still stalled.
+    advance(80);
+    manual.tick();
+    clock = 15_000;
+    expect(heartbeat.lostReason).toBeUndefined();
+    expect(heartbeat.isStalled(5_000)).toBe(true);
+
+    // Recording progress resets the stall clock and tracks the current step.
+    heartbeat.recordProgress("gate-0");
+    expect(heartbeat.lastProgressAt).toBe(15_000);
+    expect(heartbeat.currentStep).toBe("gate-0");
+    expect(heartbeat.isStalled(5_000)).toBe(false);
+
+    clock = 19_999;
+    expect(heartbeat.isStalled(5_000)).toBe(false);
+    clock = 20_000;
+    expect(heartbeat.isStalled(5_000)).toBe(true);
+    heartbeat.stop();
+  });
+
+  it("reports a stall once, until progress is recorded again", () => {
+    const { queue, leaseId, advance } = leasedQueue();
+    const manual = manualTimers();
+    let clock = 0;
+    const stalls: [number, string | undefined][] = [];
+    const heartbeat = startHeartbeat(queue, leaseId, 30, undefined, manual.timers, () => clock, {
+      afterMs: 1_000,
+      onStall: (since, step) => void stalls.push([since, step]),
+    });
+    heartbeat.recordProgress("gate-0");
+    advance(10);
+    clock = 999;
+    manual.tick();
+    expect(stalls).toEqual([]);
+    advance(10);
+    clock = 1_000;
+    manual.tick();
+    advance(10);
+    clock = 5_000;
+    manual.tick();
+    expect(stalls).toEqual([[0, "gate-0"]]);
+    heartbeat.recordProgress("gate-1");
+    advance(10);
+    clock = 5_999;
+    manual.tick();
+    expect(stalls).toHaveLength(1);
+    advance(10);
+    clock = 6_000;
+    manual.tick();
+    expect(stalls).toEqual([[0, "gate-0"], [5_000, "gate-1"]]);
+    heartbeat.stop();
+  });
+
+  it("does not check for a stall once the lease is lost", () => {
+    const { queue, leaseId, advance } = leasedQueue();
+    const manual = manualTimers();
+    const stalls: unknown[] = [];
+    startHeartbeat(queue, leaseId, 30, undefined, manual.timers, () => 10_000, { afterMs: 1, onStall: () => void stalls.push(1) });
+    advance(500);
+    manual.tick();
+    expect(stalls).toEqual([]);
+  });
 });

@@ -56,6 +56,21 @@ export type WorkerLogEvent =
       readonly fallbackBudgetMax?: number;
     }
   | {
+      /** Reproducibility manifest recorded at worker startup (SLSA/in-toto style run metadata). */
+      readonly kind: "run-manifest";
+      readonly at: string;
+      readonly workerId: string;
+      readonly night: string;
+      readonly nodeVersion: string;
+      readonly configHash: string | null;
+      readonly omegaVersion: string | null;
+      readonly repos: readonly { readonly name: string; readonly fork: string; readonly base: string }[];
+      readonly maxTirionRunsPerNight: number;
+      readonly maxFallbackRunsPerNight: number;
+      readonly maxRepairRounds: number;
+      readonly topIssues: number;
+    }
+  | {
       readonly kind: "worker-end";
       readonly at: string;
       readonly workerId: string;
@@ -134,6 +149,55 @@ export function computeRunLogHash(event: Record<string, unknown>, prevHash: stri
   return createHash("sha256").update(payload).digest("hex");
 }
 
+/** SHA-256 hex digest of a file's raw bytes, or null when missing. */
+export function fileSha256(path: string): string | null {
+  if (!existsSync(path)) return null;
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/** Reads the installed `@future-agi/omega-core` version, or null if unavailable. */
+export function readPackageVersion(packageJsonPath: string): string | null {
+  if (!existsSync(packageJsonPath)) return null;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(packageJsonPath, "utf8"));
+    return isObject(parsed) && typeof parsed["version"] === "string" ? parsed["version"] : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface RunManifestInput {
+  readonly at: string;
+  readonly workerId: string;
+  readonly night: string;
+  readonly nodeVersion: string;
+  readonly configHash: string | null;
+  readonly omegaVersion: string | null;
+  readonly repos: readonly { readonly name: string; readonly fork: string; readonly base: string }[];
+  readonly maxTirionRunsPerNight: number;
+  readonly maxFallbackRunsPerNight: number;
+  readonly maxRepairRounds: number;
+  readonly topIssues: number;
+}
+
+/** Pure builder for the `run-manifest` log event. */
+export function buildRunManifest(input: RunManifestInput): Extract<WorkerLogEvent, { kind: "run-manifest" }> {
+  return {
+    kind: "run-manifest",
+    at: input.at,
+    workerId: input.workerId,
+    night: input.night,
+    nodeVersion: input.nodeVersion,
+    configHash: input.configHash,
+    omegaVersion: input.omegaVersion,
+    repos: input.repos.map((r) => ({ name: r.name, fork: r.fork, base: r.base })),
+    maxTirionRunsPerNight: input.maxTirionRunsPerNight,
+    maxFallbackRunsPerNight: input.maxFallbackRunsPerNight,
+    maxRepairRounds: input.maxRepairRounds,
+    topIssues: input.topIssues,
+  };
+}
+
 function sha256Text(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -179,7 +243,7 @@ const num = (value: JsonValue | undefined): number | null => (typeof value === "
 /** Result keys copied into an event's `data`: small facts the morning report reads. */
 const DATA_KEYS = [
   "repo", "rule", "message", "file", "issue", "pr_url", "rounds", "round", "fallback",
-  "issues", "left_out", "picked", "enqueued", "passed", "no_change", "rejected", "needs_human", "exit_code", "reused", "target", "claims", "pairs", "links",
+  "issues", "left_out", "picked", "enqueued", "passed", "no_change", "rejected", "needs_human", "exit_code", "reused", "target", "claims", "pairs", "links", "commit",
 ] as const;
 
 /** The report-friendly part of a step result; failing gate conditions become `failing`, new issues a count. */

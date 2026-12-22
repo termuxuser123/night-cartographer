@@ -16,6 +16,7 @@ Both files are generated deterministically from the same `NightFacts` parsed out
 | `summary` | `Summary` | Verdict, counts, own mistakes and incident cards, as the markdown shows them. |
 | `humanActions` | `HumanActions \| null` | What people did that night, or `null` when there is no `human-actions.jsonl`. |
 | `logChain` | `{ ok: boolean, lines: number, problems: string[] } \| null` | Result of checking the run log's hash chain (whole file, no minimum duration). |
+| `runLogHash` | `string \| null` | Final SHA-256 chain hash of `run-log.jsonl` when the report was generated, binding the report to the event ledger. |
 | `facts` | `MorningReportFacts` | All deterministic night facts extracted from `run-log.jsonl`. Human actions never change them. |
 
 ## `summary` object
@@ -58,6 +59,7 @@ People write `runs/human-actions.jsonl`, one JSON object per line; the worker on
 | `holds` | `Hold[]` | Non-limit holds (e.g. spend budget exhausted). |
 | `otherJobs` | `OtherJob[]` | Non-fix jobs (`sonar-sweep:*`, `demo-*`, `map:*`, etc.) that reached a `job-outcome`. |
 | `claims` | `ClaimsSummary` | Verified/unverified mapper claims, cross-check contradictions, and earlier claims proved wrong. |
+| `manifest` | `{ nodeVersion, configHash, omegaVersion, repos } \| null` | Startup reproducibility manifest from the latest `run-manifest` event, or `null`. |
 | `lines` | `number` | Number of valid run-log events read for the night. |
 | `unreadable` | `number` | Number of torn or unparseable lines in `run-log.jsonl`. |
 

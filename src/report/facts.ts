@@ -135,6 +135,12 @@ export interface NightFacts {
   /** When each fixer run started. */
   readonly fixStarts: readonly number[];
   readonly claims: ClaimFacts;
+  readonly manifest?: {
+    readonly nodeVersion: string;
+    readonly configHash: string | null;
+    readonly omegaVersion: string | null;
+    readonly repos: readonly { readonly name: string; readonly fork: string; readonly base: string }[];
+  };
   readonly lines: number;
   readonly unreadable: number;
 }
@@ -485,6 +491,7 @@ export function nightFacts(all: readonly RunLogLine[], options: { night?: string
   const budgetLine = lines.filter((l) => l.kind === "worker-start" || l.kind === "worker-end").at(-1);
   const runs = new Map<string, string>();
   for (const l of lines) if (l.kind === "durable-run") runs.set(l.runId, l.status);
+  const manifestLine = lines.filter((l): l is Extract<WorkerLogEvent, { kind: "run-manifest" }> => l.kind === "run-manifest").at(-1);
   const { limits, fallbacks } = limitFacts(lines);
   return {
     night,
@@ -529,6 +536,16 @@ export function nightFacts(all: readonly RunLogLine[], options: { night?: string
       .filter((s) => isFixJob(s.jobId) && s.step.startsWith("fix-") && s.outcome !== "skipped" && s.outcome !== "parked")
       .map((s) => startedAt(s)),
     claims: claimFacts(all, options.night),
+    ...(manifestLine === undefined
+      ? {}
+      : {
+          manifest: {
+            nodeVersion: manifestLine.nodeVersion,
+            configHash: manifestLine.configHash,
+            omegaVersion: manifestLine.omegaVersion,
+            repos: manifestLine.repos.map((r) => ({ name: r.name, fork: r.fork, base: r.base })),
+          },
+        }),
     lines: lines.length,
     unreadable: options.unreadable ?? 0,
   };
