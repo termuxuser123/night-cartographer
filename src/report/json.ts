@@ -1,6 +1,10 @@
 import type { CheckedClaim } from "../map/claims.js";
 import type { ClaimFacts, RepoContradiction, WrongClaim } from "../map/facts.js";
 import type { FixJob, GateRound, Hold, LimitWait, NightFacts, OtherJob, Restart, Sweep, Fallback } from "./facts.js";
+import { actionsOfNight, helpedBy, recordedAfter, type HumanAction, type HumanActionsFile } from "./human-actions.js";
+import { plainIssue } from "./plain.js";
+import type { LogChain } from "./render.js";
+import { summarize, type IncidentKind, type Mistake } from "./summary.js";
 
 /** Stable schema identifier for `<data>/reports/morning-<date>.json`. */
 export const MORNING_REPORT_SCHEMA = "nightshift.morning-report/v1";
@@ -11,7 +15,8 @@ export interface MorningReportGateJson {
   readonly round: number;
   readonly status: string;
   readonly failing: readonly string[];
-  readonly newIssues: number;
+  /** `null` when the gate timed out: nobody counted. */
+  readonly newIssues: number | null;
 }
 
 export interface MorningReportFixJobJson {
@@ -27,7 +32,8 @@ export interface MorningReportFixJobJson {
   readonly rounds: number | null;
   readonly result: string | null;
   readonly rejection: readonly string[] | null;
-  readonly decision: { readonly reason: string; readonly options: readonly string[] } | null;
+  /** Written by the fixer agent, hence `aiWritten`. */
+  readonly decision: { readonly reason: string; readonly options: readonly string[]; readonly aiWritten: true } | null;
   readonly gates: readonly MorningReportGateJson[];
   readonly gateStory: string | null;
   readonly error: string | null;
@@ -54,6 +60,8 @@ export interface MorningReportDecisionJson {
   readonly options: readonly string[];
   /** The PR that was closed for it, when one had been opened. */
   readonly prUrl: string | null;
+  /** The reason and options are the fixer agent's words. */
+  readonly aiWritten: true;
 }
 
 export interface MorningReportSweepJson {
@@ -127,6 +135,8 @@ export interface MorningReportClaimJson {
   readonly refuted: boolean;
   readonly reason: string;
   readonly evidence: string | null;
+  /** False only for claims plain code read itself. */
+  readonly aiWritten: boolean;
 }
 
 export interface MorningReportContradictionJson {
@@ -179,12 +189,62 @@ export interface MorningReportFactsJson {
   readonly unreadable: number;
 }
 
+export interface MorningReportIncidentJson {
+  readonly kind: IncidentKind;
+  readonly title: string;
+  readonly text: string;
+  readonly start: number | null;
+  readonly startIso: string | null;
+  readonly end: number | null;
+  readonly endIso: string | null;
+  readonly count: number;
+  readonly lostRuns: number;
+  readonly budgetPercent: number | null;
+  /** The first error as the log has it; `title` and `text` say it in plain words. */
+  readonly rawError: string | null;
+}
+
+export interface MorningReportSummaryJson {
+  readonly verdict: string;
+  readonly reason: string;
+  readonly counts: {
+    readonly queued: number;
+    readonly tried: number;
+    readonly prs: number;
+    readonly greenGates: number;
+    readonly greenUnaided: number;
+    readonly greenAfterHuman: number;
+    readonly gateTimeouts: number;
+    readonly yourCall: number;
+    readonly lostRuns: number;
+    readonly lostBudgetPercent: number | null;
+    readonly waiting: number;
+  };
+  readonly lookFirst: { readonly prNumber: number | null; readonly prUrl: string | null; readonly file: string | null; readonly issue: string; readonly why: string } | null;
+  readonly mistakes: readonly Mistake[];
+  readonly incidents: readonly MorningReportIncidentJson[];
+}
+
+export interface MorningReportHumanActionsJson {
+  readonly sha256: string;
+  readonly unreadable: number;
+  readonly actions: readonly (HumanAction & {
+    readonly recordedAfterTheFact: boolean;
+    /** PRs whose gate went green after this action touched them. */
+    readonly greenAfter: readonly number[];
+  })[];
+}
+
 export interface MorningReportJson {
   readonly schema: typeof MORNING_REPORT_SCHEMA;
   readonly date: string;
   readonly timeZone: string;
   readonly generatedAt: string;
   readonly opener: string | null;
+  readonly summary: MorningReportSummaryJson;
+  /** What people wrote down, kept apart from the agents' facts; `null` when there is no file. */
+  readonly humanActions: MorningReportHumanActionsJson | null;
+  readonly logChain: LogChain | null;
   readonly facts: MorningReportFactsJson;
 }
 
@@ -201,7 +261,7 @@ function serializeGate(gate: GateRound): MorningReportGateJson {
     round: gate.round,
     status: gate.status,
     failing: [...gate.failing],
-    newIssues: gate.newIssues,
+    newIssues: numOrNull(gate.newIssues),
   };
 }
 
@@ -219,7 +279,7 @@ function serializeFixJob(job: FixJob): MorningReportFixJobJson {
     rounds: numOrNull(job.rounds),
     result: strOrNull(job.result),
     rejection: job.rejection === undefined ? null : [...job.rejection],
-    decision: job.decision === undefined ? null : { reason: job.decision.reason, options: [...job.decision.options] },
+    decision: job.decision === undefined ? null : { reason: job.decision.reason, options: [...job.decision.options], aiWritten: true },
     gates: job.gates.map(serializeGate),
     gateStory: strOrNull(job.gateStory),
     error: strOrNull(job.error),
@@ -246,7 +306,7 @@ function serializeFixJob(job: FixJob): MorningReportFixJobJson {
 function serializeDecision(job: FixJob): MorningReportDecisionJson[] {
   if (job.decision === undefined) return [];
   const { reason, options } = job.decision;
-  return [{ jobId: job.jobId, repo: job.repo, issueKey: job.issueKey, rule: strOrNull(job.rule), file: strOrNull(job.file), reason, options: [...options], prUrl: strOrNull(job.prUrl) }];
+  return [{ jobId: job.jobId, repo: job.repo, issueKey: job.issueKey, rule: strOrNull(job.rule), file: strOrNull(job.file), reason, options: [...options], prUrl: strOrNull(job.prUrl), aiWritten: true }];
 }
 
 function serializeSweep(sweep: Sweep): MorningReportSweepJson {
@@ -333,6 +393,7 @@ function serializeClaim(claim: CheckedClaim): MorningReportClaimJson {
     refuted: claim.refuted,
     reason: claim.reason,
     evidence: strOrNull(claim.evidence),
+    aiWritten: claim.source !== "code",
   };
 }
 
@@ -361,6 +422,45 @@ export interface MorningReportJsonOptions {
   readonly timeZone: string;
   readonly now: number;
   readonly opener?: string;
+  readonly humanActions?: HumanActionsFile;
+  readonly logChain?: LogChain;
+}
+
+function serializeSummary(facts: NightFacts, { timeZone, humanActions }: MorningReportJsonOptions): MorningReportSummaryJson {
+  const { verdict, reason, counts, lookFirst, mistakes, incidents } = summarize(facts, { timeZone, humanActions: humanActions?.actions ?? [] });
+  const max = facts.budget?.max ?? 0;
+  return {
+    verdict,
+    reason,
+    counts: { ...counts, lostBudgetPercent: numOrNull(counts.lostBudgetPercent) },
+    lookFirst: lookFirst === undefined ? null : { prNumber: numOrNull(lookFirst.job.prNumber), prUrl: strOrNull(lookFirst.job.prUrl), file: strOrNull(lookFirst.job.file), issue: plainIssue(lookFirst.job), why: lookFirst.why },
+    mistakes: mistakes.map((m) => ({ ...m })),
+    incidents: incidents.map(({ kind, title, text, from, to, count, lostRuns, rawError }) => ({
+      kind,
+      title,
+      text,
+      start: numOrNull(from),
+      startIso: isoOrNull(from),
+      end: numOrNull(to),
+      endIso: isoOrNull(to),
+      count,
+      lostRuns,
+      budgetPercent: lostRuns === 0 || max === 0 ? null : Number(((lostRuns / max) * 100).toFixed(1)),
+      rawError: strOrNull(rawError),
+    })),
+  };
+}
+
+function serializeHumanActions(file: HumanActionsFile, facts: NightFacts): MorningReportHumanActionsJson {
+  return {
+    sha256: file.sha256,
+    unreadable: file.unreadable,
+    actions: actionsOfNight(file.actions, facts).map((action) => ({
+      ...action,
+      recordedAfterTheFact: recordedAfter(action),
+      greenAfter: facts.fixJobs.flatMap((j) => (j.prNumber !== undefined && helpedBy(j, [action]) !== undefined ? [j.prNumber] : [])),
+    })),
+  };
 }
 
 /** Pure projection of `NightFacts` into the documented `nightshift.morning-report/v1` JSON document. */
@@ -372,6 +472,9 @@ export function toMorningReportJson(facts: NightFacts, options: MorningReportJso
     timeZone: options.timeZone,
     generatedAt: new Date(options.now).toISOString(),
     opener: strOrNull(options.opener),
+    summary: serializeSummary(facts, options),
+    humanActions: options.humanActions === undefined ? null : serializeHumanActions(options.humanActions, facts),
+    logChain: options.logChain ?? null,
     facts: {
       night: strOrNull(facts.night),
       start: numOrNull(facts.start),

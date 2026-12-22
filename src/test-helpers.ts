@@ -23,8 +23,15 @@ export function makeGitRepo(): string {
 export function isAlive(pid: number): boolean {
   const stat = `/proc/${pid}/stat`;
   if (!existsSync(stat)) return false;
-  const state = readFileSync(stat, "utf8").split(") ")[1]?.[0];
-  return state !== undefined && state !== "Z";
+  try {
+    const state = readFileSync(stat, "utf8").split(") ")[1]?.[0];
+    return state !== undefined && state !== "Z";
+  } catch (error) {
+    // the process can exit between the check and the read
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ESRCH") return false;
+    throw error;
+  }
 }
 
 export const tempDir = (prefix = "nc-test-"): string => mkdtempSync(join(tmpdir(), prefix));

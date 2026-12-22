@@ -10,7 +10,8 @@ export interface GateRound {
   readonly round: number;
   readonly status: string;
   readonly failing: readonly string[];
-  readonly newIssues: number;
+  /** Undefined when the gate timed out: SonarQube never said, which is not the same as none. */
+  readonly newIssues: number | undefined;
 }
 
 export interface FixJob {
@@ -24,6 +25,8 @@ export interface FixJob {
   readonly tried: boolean;
   readonly prNumber: number | undefined;
   readonly prUrl: string | undefined;
+  /** When the log first names the PR. */
+  readonly prOpenedAt?: number;
   readonly rounds: number | undefined;
   /** The `done` step's result: `passed`, `rejected by gate`, `change rejected`, `needs human`, `tests failing` or `gate timeout`. */
   readonly result: string | undefined;
@@ -97,6 +100,19 @@ export interface OtherJob {
   readonly error: string | undefined;
 }
 
+/** One failure in the log: a failed step, or a failed job whose log shows no failed step. */
+export interface RunFailure {
+  readonly jobId: string;
+  readonly startedAt: number;
+  readonly at: number;
+  /** The error without what differs between identical failures; failures with one cause make one incident. */
+  readonly cause: string;
+  /** The error as the log has it. */
+  readonly error: string;
+  /** True when it used up a Tirion fix run and left nothing: a failed `fix-*` step. */
+  readonly lostRun: boolean;
+}
+
 export interface NightFacts {
   readonly night: string | undefined;
   readonly start: number | undefined;
@@ -115,6 +131,9 @@ export interface NightFacts {
   readonly models: readonly string[];
   readonly durableRuns: readonly { readonly runId: string; readonly status: string }[];
   readonly otherJobs: readonly OtherJob[];
+  readonly failures: readonly RunFailure[];
+  /** When each fixer run started. */
+  readonly fixStarts: readonly number[];
   readonly claims: ClaimFacts;
   readonly lines: number;
   readonly unreadable: number;
@@ -196,7 +215,7 @@ export function formatGateCondition(raw: string): string {
 
 function gateFailureSummary(gate: GateRound): string {
   const parts = gate.failing.map(formatGateCondition);
-  if (gate.newIssues > 0 && !parts.some((p) => p.includes("new issue"))) {
+  if (gate.newIssues !== undefined && gate.newIssues > 0 && !parts.some((p) => p.includes("new issue"))) {
     parts.push(`${gate.newIssues} new ${gate.newIssues === 1 ? "issue" : "issues"}`);
   }
   return parts.length > 0 ? parts.join(", ") : "quality gate failed";
@@ -278,7 +297,7 @@ function fixJobFacts(jobId: string, lines: readonly RunLogLine[], notFinished: F
       round: Number(s.step.slice("gate-".length)) + 1,
       status: s.gateStatus ?? "",
       failing: (Array.isArray(obj(s.data)["failing"]) ? (obj(s.data)["failing"] as JsonValue[]) : []).filter((f): f is string => typeof f === "string"),
-      newIssues: count(obj(s.data)["new_issues"]) ?? 0,
+      newIssues: s.gateStatus === "TIMEOUT" ? undefined : (count(obj(s.data)["new_issues"]) ?? 0),
     }));
   const lastOutcome = outcomes.at(-1);
   const lastStepAt = steps.length === 0 ? -Infinity : time(steps.at(-1)?.at ?? "");
@@ -296,6 +315,8 @@ function fixJobFacts(jobId: string, lines: readonly RunLogLine[], notFinished: F
   const reason = text(asked["reason"]);
   const options = Array.isArray(asked["options"]) ? asked["options"].filter((o): o is string => typeof o === "string") : [];
   const prNumber = steps.map((s) => s.prNumber).filter((n): n is number => n !== null).at(-1);
+  const firstWithPr = steps.find((s) => s.prNumber !== null && s.prNumber === prNumber);
+  const prOpenedAt = firstWithPr === undefined ? undefined : time(firstWithPr.at);
   const stepRounds = steps
     .filter((s) => s.outcome !== "skipped" && s.outcome !== "parked")
     .map((s) => /^(?:fix|test|pr|gate)-(\d+)$/.exec(s.step)?.[1])
@@ -316,6 +337,7 @@ function fixJobFacts(jobId: string, lines: readonly RunLogLine[], notFinished: F
     tried: steps.length > 0,
     prNumber,
     prUrl: text(data("pr_url")),
+    ...(prOpenedAt === undefined ? {} : { prOpenedAt }),
     rounds,
     result,
     ...(rejection.length === 0 ? {} : { rejection }),
@@ -416,6 +438,36 @@ function limitFacts(lines: readonly RunLogLine[]): { limits: LimitWait[]; fallba
   return { limits: limits.sort((a, b) => a.at - b.at), fallbacks };
 }
 
+/**
+ * What an error has in common with its repeats: no step prefix, no retry advice after `·`, no durations.
+ * Other numbers stay, because an exit code tells two failures apart.
+ */
+export function failureCause(error: string): string {
+  const [head = ""] = error.replace(/^(?:fix|test|pr|gate)-\d+: /, "").split(" · ");
+  return head.replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|min)\b/g, "…").replace(/\s+/g, " ").trim();
+}
+
+function failureFacts(lines: readonly RunLogLine[]): RunFailure[] {
+  const steps = lines.filter((l): l is RunLogEvent => isStep(l) && l.outcome === "failed");
+  const seen = new Set(steps.map((s) => s.jobId));
+  const failures = [
+    ...steps.map((s) => ({
+      jobId: s.jobId,
+      startedAt: startedAt(s),
+      at: time(s.at),
+      cause: failureCause(s.error ?? "no reason recorded"),
+      error: s.error ?? "no reason recorded",
+      lostRun: isFixJob(s.jobId) && s.step.startsWith("fix-"),
+    })),
+    ...lines.flatMap((l) =>
+      l.kind === "job-outcome" && l.outcome === "failed" && !seen.has(l.jobId)
+        ? [{ jobId: l.jobId, startedAt: time(l.at), at: time(l.at), cause: failureCause(l.reason ?? "no reason recorded"), error: l.reason ?? "no reason recorded", lostRun: false }]
+        : [],
+    ),
+  ];
+  return failures.sort((a, b) => a.at - b.at);
+}
+
 function ending(lines: readonly RunLogLine[]): Pick<NightFacts, "ending" | "endError"> {
   const lastWorker = lines.filter((l) => l.kind === "worker-start" || l.kind === "worker-end").at(-1);
   if (lastWorker === undefined) return { ending: "unknown", endError: undefined };
@@ -472,6 +524,10 @@ export function nightFacts(all: readonly RunLogLine[], options: { night?: string
         const last = outcomes.filter((o) => o.jobId === jobId).at(-1);
         return last === undefined ? [] : [{ jobId, outcome: last.outcome, error: last.outcome === "failed" ? last.reason : undefined }];
       }),
+    failures: failureFacts(lines),
+    fixStarts: steps
+      .filter((s) => isFixJob(s.jobId) && s.step.startsWith("fix-") && s.outcome !== "skipped" && s.outcome !== "parked")
+      .map((s) => startedAt(s)),
     claims: claimFacts(all, options.night),
     lines: lines.length,
     unreadable: options.unreadable ?? 0,
