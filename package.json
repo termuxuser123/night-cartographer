@@ -13,17 +13,20 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.page.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "preflight": "node dist/preflight.js",
     "worker": "node dist/worker.js",
     "verify-log": "node dist/verify-log.js",
-    "report": "node dist/report.js"
+    "report": "node dist/report.js",
+    "site": "npm run build && node dist/site.js"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
     "@vitest/coverage-v8": "^5.1.2",
+    "happy-dom": "^21.0.4",
+    "rolldown": "^1.5.1",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   },

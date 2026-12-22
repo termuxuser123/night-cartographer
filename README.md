@@ -49,7 +49,10 @@ npm ci
 npm run typecheck
 npm run build
 npm run test:coverage
+npm run site            # Rebuild site/ from the newest runs/<date>/ (or: npm run site -- --date 2026-12-22)
 ```
+
+`site/index.html` is the morning report as a page. It opens from disk or from GitHub Pages. Its data, `app.js` and the plain copies are generated, so commit them after changing `src/page/` or a report; a test fails when they are out of date.
 
 See [AGENTS.md](AGENTS.md) for repository conventions and `.env.example` for environment variables (never commit or print `.env`).
 

@@ -1,0 +1,314 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="office-title">
+  <title id="office-title">The night desk, which turns to morning when the shift is handed over</title>
+  <!--
+    Original artwork for Night Cartographer's morning handover screen.
+    ONE scene, both times of day. It starts at night; the page plays the sunrise
+    by animating these parts (see sunrise.js):
+      #wall-day #band-day #desk-day #vignette-day #sunlight   fade 0 -> 1
+      #sky-dawn (fade in, then out) #sky-day (fade in)
+      #moon (sinks)  #sun (rises)  #stars #city-lights (fade out)  #skyline (fill: night -> day)
+      #blinds-down (roll up: scaleY to ~0.1 from the top)  #blinds-up (fade in)
+      #lamp-glow #lamp-pool (fade out)  #lamp-bulb-off (fade in)
+      #clock-hour #clock-minute (rotate around 300,170; start at 6:00)
+      #humans-status (text: asleep -> awake)
+      #monitor-night -> #monitor-day (crossfade), #t1 … #t5 terminal lines, #handover-time
+      #phone (click target), #phone-led-on (blink when ringing), #phone-count
+      #monitor (click target), #cursor, #steam
+  -->
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#151a24"/>
+      <stop offset="1" stop-color="#0b0e14"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1830"/>
+      <stop offset="1" stop-color="#243a63"/>
+    </linearGradient>
+    <linearGradient id="desk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a3424"/>
+      <stop offset="0.12" stop-color="#3a281b"/>
+      <stop offset="1" stop-color="#1a120c"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#08200f"/>
+      <stop offset="1" stop-color="#041008"/>
+    </linearGradient>
+    <linearGradient id="mug" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9c968c"/>
+      <stop offset="0.45" stop-color="#d8d2c6"/>
+      <stop offset="1" stop-color="#7d786f"/>
+    </linearGradient>
+    <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd58a" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ffd58a" stop-opacity="0.04"/>
+    </linearGradient>
+    <radialGradient id="pool" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffcf7a" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="screenglow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3dff8a" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#3dff8a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.48" r="0.75">
+      <stop offset="0.55" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.8"/>
+    </radialGradient>
+    <linearGradient id="wall-day-g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#cbb99d"/>
+      <stop offset="1" stop-color="#a48f73"/>
+    </linearGradient>
+    <linearGradient id="sky-dawn-g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a4f86"/>
+      <stop offset="0.55" stop-color="#e98a6c"/>
+      <stop offset="1" stop-color="#ffc47e"/>
+    </linearGradient>
+    <linearGradient id="sky-day-g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fc3f0"/>
+      <stop offset="1" stop-color="#ffd7a3"/>
+    </linearGradient>
+    <linearGradient id="desk-day-g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9a7656"/>
+      <stop offset="0.12" stop-color="#83623f"/>
+      <stop offset="1" stop-color="#4e3923"/>
+    </linearGradient>
+    <radialGradient id="vignette-day-g" cx="0.5" cy="0.48" r="0.75">
+      <stop offset="0.6" stop-color="#2a1a0a" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2a1a0a" stop-opacity="0.35"/>
+    </radialGradient>
+    <clipPath id="window-clip"><rect x="1064" y="114" width="352" height="242"/></clipPath>
+    <pattern id="scanlines" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="2" fill="#000" opacity="0.28"/>
+    </pattern>
+    <filter id="ledglow" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="textglow" x="-10%" y="-30%" width="120%" height="160%">
+      <feGaussianBlur stdDeviation="1.6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+  </defs>
+
+  <!-- Wall -->
+  <rect width="1600" height="900" fill="url(#wall)"/>
+  <rect id="wall-day" width="1600" height="900" fill="url(#wall-day-g)" opacity="0"/>
+  <rect y="560" width="1600" height="40" fill="#0f131b"/>
+  <rect id="band-day" y="560" width="1600" height="40" fill="#8c785d" opacity="0"/>
+
+  <!-- Window: night and day layers, clipped to the glass -->
+  <g id="window">
+    <rect id="window-frame" x="1050" y="100" width="380" height="270" rx="4" fill="#20252f"/>
+    <g clip-path="url(#window-clip)">
+      <rect x="1064" y="114" width="352" height="242" fill="url(#sky)"/>
+      <rect id="sky-dawn" x="1064" y="114" width="352" height="242" fill="url(#sky-dawn-g)" opacity="0"/>
+      <rect id="sky-day" x="1064" y="114" width="352" height="242" fill="url(#sky-day-g)" opacity="0"/>
+      <g id="stars" fill="#cfd8ff" opacity="0.7">
+        <circle cx="1110" cy="140" r="1.6"/><circle cx="1180" cy="205" r="1.2"/>
+        <circle cx="1250" cy="150" r="1.4"/><circle cx="1295" cy="240" r="1.1"/>
+        <circle cx="1140" cy="260" r="1.3"/><circle cx="1395" cy="250" r="1.2"/>
+      </g>
+      <g id="moon">
+        <circle cx="1350" cy="170" r="26" fill="#e8e4d4" opacity="0.85"/>
+        <circle cx="1361" cy="163" r="24" fill="#16274a" opacity="0.9"/>
+      </g>
+      <g id="sun" transform="translate(0 150)">
+        <circle cx="1150" cy="232" r="60" fill="#fff1c9" opacity="0.45"/>
+        <circle cx="1150" cy="232" r="32" fill="#fff6dc"/>
+      </g>
+      <path id="skyline" d="M1064 356 V300 h40 v-30 h36 v50 h30 v-70 h44 v60 h28 v-24 h50 v40 h34 v-56 h40 v86 h50 V356 Z" style="fill:#0b1222"/>
+      <g id="city-lights" fill="#f3c45a" opacity="0.8">
+        <rect x="1182" y="268" width="5" height="6"/><rect x="1196" y="290" width="5" height="6"/>
+        <rect x="1290" y="298" width="5" height="6"/><rect x="1352" y="262" width="5" height="6"/>
+      </g>
+      <g id="blinds-down" fill="#1b2029" opacity="0.92">
+        <rect x="1064" y="114" width="352" height="8"/><rect x="1064" y="134" width="352" height="8"/>
+        <rect x="1064" y="154" width="352" height="8"/><rect x="1064" y="174" width="352" height="8"/>
+        <rect x="1064" y="194" width="352" height="8"/><rect x="1064" y="214" width="352" height="8"/>
+        <rect x="1064" y="234" width="352" height="8"/><rect x="1064" y="254" width="352" height="8"/>
+        <rect x="1064" y="274" width="352" height="8"/><rect x="1064" y="294" width="352" height="8"/>
+        <rect x="1064" y="314" width="352" height="8"/><rect x="1064" y="334" width="352" height="8"/>
+      </g>
+      <g id="blinds-up" opacity="0">
+        <rect x="1064" y="114" width="352" height="22" fill="#ddd5c6"/>
+        <g stroke="#c5bcab" stroke-width="2">
+          <line x1="1064" y1="120" x2="1416" y2="120"/><line x1="1064" y1="126" x2="1416" y2="126"/><line x1="1064" y1="132" x2="1416" y2="132"/>
+        </g>
+      </g>
+    </g>
+    <line x1="1405" y1="104" x2="1405" y2="232" stroke="#6b6458" stroke-width="2"/>
+    <circle cx="1405" cy="234" r="4" fill="#6b6458"/>
+  </g>
+
+  <!-- Wall clock (starts at 6:00) -->
+  <g id="clock">
+    <circle cx="300" cy="170" r="66" fill="#1d222b"/>
+    <circle cx="300" cy="170" r="58" fill="#d9d4c7"/>
+    <g stroke="#2b2b2b" stroke-width="4" stroke-linecap="round">
+      <line x1="300" y1="118" x2="300" y2="128"/><line x1="300" y1="212" x2="300" y2="222"/>
+      <line x1="248" y1="170" x2="258" y2="170"/><line x1="342" y1="170" x2="352" y2="170"/>
+    </g>
+    <line id="clock-hour" x1="300" y1="170" x2="300" y2="137" style="transform-box:view-box;transform-origin:300px 170px;transform:rotate(180deg)" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round"/>
+    <line id="clock-minute" x1="300" y1="170" x2="300" y2="124" style="transform-box:view-box;transform-origin:300px 170px;transform:rotate(0deg)" stroke="#1a1a1a" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="300" cy="170" r="5" fill="#b23a2e"/>
+  </g>
+
+  <!-- Cork board with pinned notes -->
+  <g id="board">
+    <rect x="470" y="56" width="440" height="196" rx="6" fill="#3b2a1b"/>
+    <rect x="482" y="68" width="416" height="172" fill="#6b4c31"/>
+    <g transform="rotate(-3 570 140)">
+      <rect x="500" y="84" width="150" height="112" fill="#e9e5da"/>
+      <text x="512" y="109" font-family="Courier New, monospace" font-size="13" font-weight="bold" fill="#222">ON CALL TONIGHT</text>
+      <text x="512" y="131" font-family="Courier New, monospace" font-size="12" fill="#333">night-cartographer</text>
+      <text x="512" y="149" font-family="Courier New, monospace" font-size="12" fill="#333">(the agent)</text>
+      <text x="512" y="180" font-family="Courier New, monospace" font-size="11" fill="#555" id="scene-shift"></text>
+      <circle cx="575" cy="89" r="5" fill="#c43c3c"/>
+    </g>
+    <g transform="rotate(2 740 120)">
+      <rect x="672" y="78" width="140" height="88" fill="#f1efe6"/>
+      <text x="684" y="102" font-family="Courier New, monospace" font-size="12" font-weight="bold" fill="#222">LAST NIGHT</text>
+      <rect id="scene-verdict-box" x="684" y="114" width="104" height="30" rx="4" fill="#1f8a4c"/>
+      <text id="scene-verdict" x="736" y="134" text-anchor="middle" font-family="Courier New, monospace" font-size="13" font-weight="bold" fill="#fff"></text>
+      <circle cx="742" cy="83" r="5" fill="#3a6fd1"/>
+    </g>
+    <g transform="rotate(-2 857 120)">
+      <rect x="826" y="88" width="62" height="62" fill="#f2d85a"/>
+      <text x="833" y="114" font-family="Comic Sans MS, Chalkboard SE, cursive" font-size="12" fill="#333">never</text>
+      <text x="833" y="132" font-family="Comic Sans MS, Chalkboard SE, cursive" font-size="12" fill="#333">merge</text>
+    </g>
+  </g>
+
+  <!-- Lamp light cone (behind desk objects, over the wall) -->
+  <polygon id="sunlight" points="1064,136 1416,136 1140,900 420,900" fill="#fff4d8" opacity="0"/>
+  <polygon id="lamp-glow" points="1258,452 1336,452 1480,705 1090,705" fill="url(#cone)"/>
+
+  <!-- Desk -->
+  <rect y="590" width="1600" height="310" fill="url(#desk)"/>
+  <rect id="desk-day" y="590" width="1600" height="310" fill="url(#desk-day-g)" opacity="0"/>
+  <rect y="588" width="1600" height="4" fill="#6a4c34"/>
+  <ellipse id="lamp-pool" cx="1290" cy="690" rx="260" ry="70" fill="url(#pool)"/>
+  <ellipse cx="810" cy="640" rx="300" ry="60" fill="url(#screenglow)"/>
+
+  <!-- Monitor -->
+  <g id="monitor" style="cursor:pointer">
+    <ellipse cx="810" cy="606" rx="112" ry="14" fill="#15171b"/>
+    <rect x="786" y="556" width="48" height="46" fill="#1d2025"/>
+    <rect x="596" y="262" width="428" height="300" rx="18" fill="#24272d"/>
+    <rect x="602" y="268" width="416" height="288" rx="14" fill="#2b2f36"/>
+    <rect id="monitor-screen" x="626" y="288" width="368" height="232" rx="8" fill="url(#screen)"/>
+    <g id="monitor-night" font-family="Courier New, monospace" font-size="17" fill="#49f28f" filter="url(#textglow)">
+      <text x="644" y="322">&gt; handover</text>
+      <text x="644" y="352">shift handed over to: you</text>
+      <text x="644" y="380">night agent: signing off</text>
+      <text x="644" y="420">opening the blinds...</text>
+    </g>
+    <g id="monitor-day" opacity="0" font-family="Courier New, monospace" font-size="16" fill="#49f28f" filter="url(#textglow)">
+      <text x="644" y="318">GOOD MORNING · HANDED OVER <tspan id="scene-end"></tspan></text>
+      <text x="644" y="380">1 CALL WAITING</text>
+      <text x="644" y="408">WILLIAM A., NIGHT DESK</text>
+      <text x="644" y="500">&gt; pick up the phone<tspan id="cursor">_</tspan></text>
+    </g>
+    <rect x="626" y="288" width="368" height="232" rx="8" fill="url(#scanlines)"/>
+    <rect x="626" y="288" width="368" height="232" rx="8" fill="none" stroke="#000" stroke-opacity="0.5" stroke-width="6"/>
+    <circle cx="990" cy="540" r="4" fill="#3dff8a"/>
+    <text x="796" y="545" font-family="Arial, sans-serif" font-size="11" fill="#5c626c" letter-spacing="2">TERMINAL</text>
+    <!-- sticky note on the bezel -->
+    <g transform="rotate(7 1000 300)">
+      <rect x="968" y="266" width="74" height="70" fill="#f2d85a"/>
+      <text x="975" y="290" font-family="Comic Sans MS, Chalkboard SE, cursive" font-size="12" fill="#333">read</text>
+      <text x="975" y="307" font-family="Comic Sans MS, Chalkboard SE, cursive" font-size="12" fill="#333">the</text>
+      <text x="975" y="324" font-family="Comic Sans MS, Chalkboard SE, cursive" font-size="12" fill="#333">log</text>
+    </g>
+  </g>
+
+  <!-- Keyboard -->
+  <g id="keyboard">
+    <polygon points="650,690 970,690 998,770 622,770" fill="#202328"/>
+    <polygon points="660,696 960,696 984,762 636,762" fill="#2b2f35"/>
+    <g fill="#3a3f47">
+      <rect x="672" y="704" width="268" height="11" rx="2"/>
+      <rect x="664" y="721" width="284" height="12" rx="2"/>
+      <rect x="656" y="739" width="300" height="12" rx="2"/>
+    </g>
+    <g stroke="#202328" stroke-width="2">
+      <line x1="702" y1="702" x2="694" y2="754"/><line x1="742" y1="702" x2="736" y2="754"/>
+      <line x1="782" y1="702" x2="778" y2="754"/><line x1="822" y1="702" x2="822" y2="754"/>
+      <line x1="862" y1="702" x2="866" y2="754"/><line x1="902" y1="702" x2="908" y2="754"/>
+    </g>
+  </g>
+
+  <!-- Printed report sheet on desk -->
+  <g transform="rotate(-8 1080 760)">
+    <rect x="1020" y="712" width="130" height="150" fill="#e9e6dc"/>
+    <text x="1030" y="734" font-family="Courier New, monospace" font-size="10" font-weight="bold" fill="#222">MORNING REPORT</text>
+    <g stroke="#9a978e" stroke-width="2">
+      <line x1="1030" y1="748" x2="1134" y2="748"/><line x1="1030" y1="760" x2="1120" y2="760"/>
+      <line x1="1030" y1="772" x2="1138" y2="772"/><line x1="1030" y1="784" x2="1100" y2="784"/>
+      <line x1="1030" y1="804" x2="1132" y2="804"/><line x1="1030" y1="816" x2="1112" y2="816"/>
+    </g>
+  </g>
+
+  <!-- Desk phone with answering machine -->
+  <g id="phone" style="cursor:pointer">
+    <ellipse cx="320" cy="760" rx="150" ry="16" fill="#000" opacity="0.45"/>
+    <path d="M180 760 L206 650 Q210 636 226 636 L414 636 Q430 636 434 650 L460 760 Z" fill="#1b1d21"/>
+    <path d="M192 756 L214 656 Q218 646 230 646 L410 646 Q422 646 426 656 L448 756 Z" fill="#25282d"/>
+    <!-- handset -->
+    <path d="M200 640 Q196 604 226 600 L414 600 Q444 604 440 640 L410 640 Q404 622 386 622 L254 622 Q236 622 230 640 Z" fill="#141518"/>
+    <rect x="252" y="606" width="136" height="12" rx="6" fill="#1f2125"/>
+    <!-- message display -->
+    <rect x="218" y="666" width="92" height="44" rx="4" fill="#120606"/>
+    <text x="226" y="684" font-family="Courier New, monospace" font-size="11" fill="#ff5a4a" opacity="0.8">MSG</text>
+    <text id="phone-count" x="272" y="702" font-family="Courier New, monospace" font-size="26" font-weight="bold" fill="#7a2a22">0</text>
+    <!-- keypad -->
+    <g fill="#3a3e45">
+      <rect x="330" y="664" width="22" height="14" rx="3"/><rect x="358" y="664" width="22" height="14" rx="3"/><rect x="386" y="664" width="22" height="14" rx="3"/>
+      <rect x="328" y="684" width="22" height="14" rx="3"/><rect x="357" y="684" width="22" height="14" rx="3"/><rect x="386" y="684" width="22" height="14" rx="3"/>
+      <rect x="326" y="704" width="22" height="14" rx="3"/><rect x="356" y="704" width="22" height="14" rx="3"/><rect x="386" y="704" width="22" height="14" rx="3"/>
+      <rect x="324" y="724" width="22" height="14" rx="3"/><rect x="355" y="724" width="22" height="14" rx="3"/><rect x="386" y="724" width="22" height="14" rx="3"/>
+    </g>
+    <!-- play button -->
+    <rect x="218" y="720" width="92" height="22" rx="4" fill="#33373e"/>
+    <polygon points="252,725 252,737 263,731" fill="#cfd3da"/>
+    <text x="268" y="736" font-family="Arial, sans-serif" font-size="10" fill="#cfd3da">PLAY</text>
+    <!-- LED -->
+    <circle id="phone-led" cx="420" cy="660" r="7" fill="#4a1414"/>
+    <circle id="phone-led-on" cx="420" cy="660" r="7" fill="#ff2a2a" filter="url(#ledglow)" opacity="0"/>
+  </g>
+
+  <!-- Coffee mug -->
+  <g id="mug">
+    <ellipse cx="1190" cy="722" rx="56" ry="10" fill="#000" opacity="0.45"/>
+    <path d="M1232 650 q42 4 40 34 q-2 28 -40 30" fill="none" stroke="#a8a297" stroke-width="12"/>
+    <rect x="1146" y="626" width="90" height="96" rx="10" fill="url(#mug)"/>
+    <ellipse cx="1191" cy="628" rx="45" ry="10" fill="#c9c3b7"/>
+    <ellipse cx="1191" cy="630" rx="38" ry="7" fill="#2a1a10"/>
+    <text x="1158" y="672" font-family="Courier New, monospace" font-size="11" font-weight="bold" fill="#3b3b3b">NIGHT</text>
+    <text x="1158" y="688" font-family="Courier New, monospace" font-size="11" font-weight="bold" fill="#3b3b3b">DESK</text>
+    <g id="steam" fill="none" stroke="#d8d8d8" stroke-width="5" stroke-linecap="round" opacity="0.35" filter="url(#soft)">
+      <path d="M1176 612 q-14 -22 0 -42 q14 -20 0 -40"/>
+      <path d="M1206 612 q14 -22 0 -42 q-14 -20 0 -40"/>
+    </g>
+  </g>
+
+  <!-- Desk lamp -->
+  <g id="lamp">
+    <ellipse cx="1430" cy="650" rx="60" ry="12" fill="#14161a"/>
+    <rect x="1422" y="606" width="16" height="44" fill="#1d2025"/>
+    <line x1="1430" y1="610" x2="1388" y2="520" stroke="#262a30" stroke-width="12" stroke-linecap="round"/>
+    <line x1="1388" y1="520" x2="1318" y2="434" stroke="#262a30" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="1388" cy="520" r="10" fill="#33373e"/>
+    <polygon points="1256,452 1338,452 1322,414 1272,414" fill="#2f343b"/>
+    <ellipse id="lamp-bulb" cx="1297" cy="452" rx="41" ry="6" fill="#ffe2a8" opacity="0.95"/>
+    <ellipse id="lamp-bulb-off" cx="1297" cy="452" rx="41" ry="6" fill="#55514b" opacity="0"/>
+  </g>
+
+  <!-- Pen -->
+  <line x1="1000" y1="840" x2="1070" y2="806" stroke="#1b4f9c" stroke-width="7" stroke-linecap="round"/>
+
+  <!-- Vignette -->
+  <rect id="vignette-night" width="1600" height="900" fill="url(#vignette)" pointer-events="none"/>
+  <rect id="vignette-day" width="1600" height="900" fill="url(#vignette-day-g)" opacity="0" pointer-events="none"/>
+</svg>
