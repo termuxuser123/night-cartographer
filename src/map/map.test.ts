@@ -30,7 +30,8 @@ import {
   type Claim,
 } from "./claims.js";
 import { claimKey, conflictPairs, crossCheck } from "./crosscheck.js";
-import { NO_CLAIMS, claimDecisions, claimFacts, claimRecords, contradictionText, excerpt, factText, knownKeys, onboardingMarkdown, wrongClaimText } from "./facts.js";
+import { NO_CLAIMS, claimDecisions, claimFacts, claimRecords, contradictionText, excerpt, factText, knownKeys, wrongClaimText } from "./facts.js";
+import { onboardingMarkdown } from "./onboarding.js";
 import { FIXES_PER_MAP, fixJobsRun, mapJob, mapJobSteps, mapTargets, nextMapJob, type MapDeps } from "./job.js";
 import { mapperPrompt, verifierPrompt } from "./prompts.js";
 import { DEFAULT_CONFIG, modelFor, parseNightshiftYaml } from "../config/nightshift.js";
@@ -387,7 +388,7 @@ repos:
     expect(comparisons[0]).not.toContain("load-config.js");
     expect(runs).toBe(6);
     const onboarding = readFileSync(report.onboardingPath, "utf8");
-    expect(onboarding).toContain(`- sync-server.port · default: process.env.PORT or 5006 (\`${CONFIG}:2\`)`);
+    expect(onboarding).toContain(`| sync-server.port | docs: 5006 / code: process.env.PORT or 5006 | – | \`${INDEX}:2\`, \`${CONFIG}:2\` |`);
   });
 
   it("reports two verified claims only when the check calls them a conflict and cites both sides", async () => {
@@ -496,26 +497,12 @@ repos:
     expect(dropped).toBe(4);
   });
 
-  it("puts facts first in onboarding.md and plain claims on one line per section", () => {
-    const at = (subject: string, property: string, value: string, line: number) => claim({ subject, property, value, line, file: "AGENTS.md", source: "doc", target: "AGENTS.md" });
-    const claims = [
-      at("packages/cli", "exists", "true", 3),
-      at(".#typecheck", "script", "true", 4),
-      at("tests", "rule", "run from the root", 5),
-      at("packages/old", "exists", "false", 6),
-      at("@acme/cli#lint", "script", "false", 7),
-      at("packages/core", "exists", "true", 8),
-    ];
-    const text = onboardingMarkdown({ ...NO_CLAIMS, onboarding: claims.map((c) => ({ ...c, repo: "actual" })) });
-    expect(text.split("## actual: AGENTS.md\n\n")[1]).toBe(
-      "- tests · rule: run from the root (`AGENTS.md:5`)\n" +
-        "- exists: `packages/cli` (:3), `packages/core` (:8); absent: `packages/old` (:6); scripts: `typecheck` (:4); no script: `lint` in @acme/cli (:7)\n",
-    );
-    expect(text).not.toContain("exists: true");
-    expect(factText(claims[0]!)).toBe("packages/cli exists");
-    expect(factText(claims[3]!)).toBe("packages/old is absent");
-    expect(factText(claims[1]!)).toBe("typecheck is a script");
-    expect(factText(claims[4]!)).toBe("lint is not a script");
+  it("says a path or a script as a plain fact", () => {
+    const at = (subject: string, property: string, value: string) => claim({ subject, property, value, line: 3, file: "AGENTS.md", source: "doc", target: "AGENTS.md" });
+    expect(factText(at("packages/cli", "exists", "true"))).toBe("packages/cli exists");
+    expect(factText(at("packages/old", "exists", "false"))).toBe("packages/old is absent");
+    expect(factText(at(".#typecheck", "script", "true"))).toBe("typecheck is a script");
+    expect(factText(at("@acme/cli#lint", "script", "false"))).toBe("lint is not a script");
   });
 
   it("says in plain words what is wrong with each kind of refuted doc claim", () => {
@@ -553,10 +540,9 @@ repos:
       claim({ subject: "C# client", property: "rule", value: "none" }),
     ];
     const text = onboardingMarkdown({ ...NO_CLAIMS, onboarding: facts.map((c) => ({ ...c, repo: "actual" })) });
-    expect(text).toContain("Checked claims only: they were checked by an AI and by plain code");
-    expect(text).not.toContain("Verified claims");
-    expect(text).toContain("- ACTUAL_DATA_DIR · default: /data (");
-    expect(text).toContain("- node · version: >=22 (");
+    expect(text).toContain("checked by an AI and by plain code, not by a person");
+    expect(text).toContain("| ACTUAL_DATA_DIR | /data | ACTUAL_DATA_DIR |");
+    expect(text).toContain("**Runtime:** Node >=22 (");
     expect(text).toContain("- C# client · rule: none (");
     expect(text).not.toContain("@actual-app/sync-server#");
     expect(text).not.toContain(".#");
@@ -776,9 +762,11 @@ repos:
       expect(report.json.facts.claims.contradictions).toHaveLength(1);
 
       const onboard = readFileSync(report.onboardingPath, "utf8");
-      expect(onboard).toContain("cart.total · unit: cents (`src/cart.ts:1`)");
-      expect(onboard).not.toContain("cart.charge");
-      expect(onboard).not.toContain("ghost.ts");
+      const [checked = "", notVerified = ""] = onboard.split("## 6. Not verified");
+      expect(checked).toContain("cart.total · unit: cents (`src/cart.ts:1`)");
+      expect(checked).not.toContain("cart.charge");
+      expect(checked).not.toContain("ghost.ts");
+      expect(notVerified).toContain("cart.charge · returns: cents (`src/cart.ts:3`). Not verified: ");
     } finally {
       queue.close?.();
     }

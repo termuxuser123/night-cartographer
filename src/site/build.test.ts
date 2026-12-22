@@ -64,8 +64,11 @@ describe("the site's data", () => {
     writeFileSync(join(runs, "2026-12-22", "morning-2026-12-22.md"), "plain");
     writeSiteData({ runsDir: runs, siteDir: site, date: "2026-12-21" });
     expect(read(site, "onboarding.md")).toBe("old");
+    expect(read(site, "onboarding.html")).toContain("<p>old</p>");
+    expect(read(site, "report-data.js")).toContain('"onboarding":"onboarding.html"');
     writeSiteData({ runsDir: runs, siteDir: site });
     expect(existsSync(join(site, "onboarding.md"))).toBe(false);
+    expect(existsSync(join(site, "onboarding.html"))).toBe(false);
     expect(read(site, "morning-report.md")).toBe("plain");
   });
 
@@ -80,7 +83,7 @@ describe("the committed site", () => {
     cpSync(join(root, "site", "assets"), join(site, "assets"), { recursive: true });
     writeSiteData({ runsDir: join(root, "runs"), siteDir: site });
     await bundlePage(join(root, "src/page/main.ts"), join(site, "app.js"));
-    for (const name of ["report-data.js", "scene.js", "morning-report.md", "onboarding.md", "app.js"]) {
+    for (const name of ["report-data.js", "scene.js", "morning-report.md", "onboarding.md", "onboarding.html", "app.js"]) {
       expect(read(site, name) === read(root, "site", name), `site/${name} is out of date: run npm run site`).toBe(true);
     }
   });

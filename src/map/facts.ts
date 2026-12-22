@@ -159,12 +159,12 @@ export function claimFacts(all: readonly RunLogLine[], night?: string): ClaimFac
   };
 }
 
-const flat = (text: string, max = 120): string => {
+export const flat = (text: string, max = 120): string => {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-const cite = (claim: CheckedClaim): string => `\`${claim.file}:${claim.line}\``;
+export const cite = (claim: CheckedClaim): string => `\`${claim.file}:${claim.line}\``;
 
 /** A quote cut to what is needed: no link addresses, and at most `max` characters around `value`. */
 export function excerpt(quote: string, value: string, max = 60): string {
@@ -176,7 +176,7 @@ export function excerpt(quote: string, value: string, max = 60): string {
 }
 
 /** A subject as a person says it: without the `.#` or `@scope/pkg#` it is filed under. */
-function nameIn(subject: string): string {
+export function nameIn(subject: string): string {
   const at = subject.lastIndexOf("#");
   const prefix = subject.slice(0, Math.max(0, at));
   // "C# projects" is prose, not a prefix
@@ -185,10 +185,10 @@ function nameIn(subject: string): string {
 }
 
 const RUNTIMES: Readonly<Record<string, string>> = { node: "Node", yarn: "Yarn", package: "version" };
-const versionOf = (claim: CheckedClaim): string => `${RUNTIMES[nameIn(claim.subject)] ?? nameIn(claim.subject)} ${flat(claim.value)}`;
+export const versionOf = (claim: CheckedClaim): string => `${RUNTIMES[nameIn(claim.subject)] ?? nameIn(claim.subject)} ${flat(claim.value)}`;
 
 /** A claim as a phrase: "port default is 5006". A precedence value is already a sentence. */
-function phrase(claim: CheckedClaim): string {
+export function phrase(claim: CheckedClaim): string {
   const { subject, property, value } = claim;
   if (property === "precedence") return flat(value);
   if (property === "version") return versionOf(claim);
@@ -197,10 +197,10 @@ function phrase(claim: CheckedClaim): string {
 }
 
 /** A line of code or doc, as it stands. */
-const shown = (quote: string, value: string, max?: number): string => `"${excerpt(quote, value, max)}"`;
+export const shown = (quote: string, value: string, max?: number): string => `"${excerpt(quote, value, max)}"`;
 
 /** An order of precedence sits anywhere in its sentence, so that sentence is shown nearly whole. */
-const ORDER_QUOTE = 160;
+export const ORDER_QUOTE = 160;
 
 const subjectOf = (claim: CheckedClaim): string => (claim.source === "doc" ? "The docs" : "The code");
 
@@ -277,41 +277,3 @@ export function factText({ subject, property, value }: CheckedClaim): string {
 
 export const wrongClaimText = ({ was, now }: WrongClaim): string =>
   `I had verified ${factText(was)} (${cite(was)}); ${flat(now.reason)}.`;
-
-const PLAIN_GROUPS = ["exists", "absent", "scripts", "no script"] as const;
-
-function plainEntry({ subject, property, value, line }: CheckedClaim): { group: (typeof PLAIN_GROUPS)[number]; text: string } {
-  const no = value === "false";
-  if (property === "exists") return { group: no ? "absent" : "exists", text: `\`${flat(subject)}\` (:${line})` };
-  const root = subject.lastIndexOf("#");
-  const where = root < 1 || subject.slice(0, root) === "." ? "" : ` in ${flat(subject.slice(0, root))}`;
-  return { group: no ? "no script" : "scripts", text: `\`${nameIn(subject)}\`${where} (:${line})` };
-}
-
-/** A section's plain `exists` and `script` claims as one bullet. */
-function plainLine(claims: readonly CheckedClaim[]): string[] {
-  const entries = claims.map(plainEntry);
-  const groups = PLAIN_GROUPS.flatMap((group) => {
-    const texts = entries.filter((e) => e.group === group).map((e) => e.text);
-    return texts.length === 0 ? [] : [`${group}: ${texts.join(", ")}`];
-  });
-  return groups.length === 0 ? [] : [`- ${groups.join("; ")}`];
-}
-
-const isPlainPath = (claim: CheckedClaim): boolean => claim.property === "exists" || claim.property === "script";
-
-/** onboarding.md: the claims that passed their check, each with the line it comes from. */
-export function onboardingMarkdown(facts: ClaimFacts): string {
-  const out = ["# Onboarding", "", "Checked claims only: they were checked by an AI and by plain code, not by a person. Each one cites the line it comes from."];
-  for (const repo of [...new Set(facts.onboarding.map((c) => c.repo))]) {
-    const claims = facts.onboarding.filter((c) => c.repo === repo);
-    for (const file of [...new Set(claims.map((c) => c.file))]) {
-      out.push("", `## ${repo}: ${file}`, "");
-      const section = claims.filter((x) => x.file === file);
-      for (const c of section.filter((x) => !isPlainPath(x))) out.push(`- ${nameIn(c.subject)} · ${flat(c.property)}: ${flat(c.value)} (${cite(c)})`);
-      out.push(...plainLine(section.filter(isPlainPath)));
-    }
-  }
-  if (facts.onboarding.length === 0) out.push("", "No checked claims yet.");
-  return `${out.join("\n")}\n`;
-}
