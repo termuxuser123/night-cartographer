@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Morning report</title>
-<link rel="icon" href="assets/william/neutral-2.png">
+<link rel="icon" type="image/svg+xml" href="assets/william/neutral-2.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -20,20 +20,21 @@
 </div>
 <div id="page">
   <header>
-    <div class="brand">NIGHT DESK</div>
-    <nav id="nav" aria-label="Sections"></nav>
+    <div class="strip">
+      <div class="brand" id="brand">NIGHT DESK</div>
+      <nav id="nav" aria-label="Sections"></nav>
+    </div>
     <div class="tools"><span data-plain></span><button class="tool" type="button" data-mute aria-pressed="false">Sound off</button></div>
   </header>
   <main tabindex="-1"><div id="view"><p class="opener">This page needs JavaScript and the data that <code>npm run site</code> writes. The same report as plain text: <a href="morning-report.md">morning-report.md</a>.</p></div></main>
   <section id="dock" data-mode="reading" aria-label="William A., night guard">
-    <button id="machine" type="button" aria-label="Cola machine: play rock, paper, scissors for a free cola"><img alt="" src="assets/cola-machine.svg" width="44" height="68"></button>
-    <span id="cans"></span>
-    <button id="face" type="button" aria-label="Talk to William" disabled><img alt="" src="assets/william/neutral-2.png"></button>
+    <button id="face" type="button" aria-label="Talk to William" disabled><img alt="" src="assets/william/neutral-2.svg"></button>
     <div class="talk">
-      <div class="name">WILLIAM A.</div>
+      <div class="name">William A., night desk</div>
       <p id="line" aria-hidden="true"></p>
       <p id="live" class="sr" aria-live="polite"></p>
-      <div class="btns">
+    </div>
+    <div class="btns">
         <button class="btn tour" id="back" type="button">Back</button>
         <button class="btn tour go" id="next" type="button">Next</button>
         <button class="btn tour skip" id="skip" type="button">Skip all</button>
@@ -43,8 +44,9 @@
         <button class="btn game" data-hand="1" type="button">Paper</button>
         <button class="btn game" data-hand="2" type="button">Scissors</button>
         <button class="btn game skip" id="leave" type="button">Back to work</button>
-      </div>
     </div>
+    <span id="cans"></span>
+    <button id="machine" type="button" aria-label="Cola machine: play rock, paper, scissors for a free cola"><img alt="" src="assets/cola-machine.svg" width="44" height="68"></button>
   </section>
 </div>
 <script src="assets/sfx.js"></script>

@@ -37,6 +37,91 @@
 			mood: MOODS[outcome]
 		};
 	}
+	// src/page/html.ts
+	/** Small HTML builders. Everything that comes from the report goes through `esc` or `inline`. */
+	const ENTITIES = {
+		"&": "&amp;",
+		"<": "&lt;",
+		">": "&gt;",
+		"\"": "&quot;",
+		"'": "&#39;"
+	};
+	const esc = (text) => text.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
+	/** Escaped text with its `code` spans as <code>. */
+	const inline = (text) => text.split("`").map((part, i, all) => i % 2 === 1 && i < all.length - 1 ? `<code>${esc(part)}</code>` : esc(part)).join("");
+	/** The report's plain words are written for Markdown, where `<` is already an entity. */
+	const fromMarkdown = (text) => text.replaceAll("&lt;", "<");
+	/** A link out of the page, or just its label when the address is not a web address. */
+	function link(label, url, className = "") {
+		if (!/^https?:\/\//.test(url)) return esc(label);
+		return `<a class="${esc(className)}" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+	}
+	/** 5x7 pixel letters: one byte per column, the lowest bit is the top row. */
+	const GLYPHS = {
+		" ": "0000000000",
+		"!": "00005F0000",
+		"%": "2313086462",
+		"'": "0008070300",
+		",": "0080703000",
+		"-": "0808080808",
+		".": "0000606000",
+		"/": "2010080402",
+		":": "0000140000",
+		"?": "0201590906",
+		"#": "147F147F14",
+		"✓": "1020100804",
+		0: "3E5149453E",
+		1: "00427F4000",
+		2: "7249494946",
+		3: "2141494D33",
+		4: "1814127F10",
+		5: "2745454539",
+		6: "3C4A494931",
+		7: "4121110907",
+		8: "3649494936",
+		9: "464949291E",
+		A: "7C1211127C",
+		B: "7F49494936",
+		C: "3E41414122",
+		D: "7F4141413E",
+		E: "7F49494941",
+		F: "7F09090901",
+		G: "3E41415173",
+		H: "7F0808087F",
+		I: "00417F4100",
+		J: "2040413F01",
+		K: "7F08142241",
+		L: "7F40404040",
+		M: "7F021C027F",
+		N: "7F0408107F",
+		O: "3E4141413E",
+		P: "7F09090906",
+		Q: "3E4151215E",
+		R: "7F09192946",
+		S: "2649494932",
+		T: "03017F0103",
+		U: "3F4040403F",
+		V: "1F2040201F",
+		W: "3F4038403F",
+		X: "6314081463",
+		Y: "0304780403",
+		Z: "6159494D43"
+	};
+	function glyphPath(char, at) {
+		const columns = GLYPHS[char] ?? GLYPHS["?"] ?? "";
+		let path = "";
+		for (let column = 0; column < 5; column++) {
+			const bits = Number.parseInt(columns.slice(column * 2, column * 2 + 2), 16);
+			for (let row = 0; row < 7; row++) if (bits >> row & 1) path += `M${at * 6 + column} ${row}h1v1h-1z`;
+		}
+		return path;
+	}
+	/** Text in pixel letters, `scale` CSS pixels to a dot, read out as normal text. */
+	function pixelText(text, scale, className = "") {
+		const letters = [...text.toUpperCase()];
+		const width = Math.max(1, letters.length * 6 - 1);
+		return `<svg class="px ${esc(className)}" role="img" aria-label="${esc(text)}" width="${width * scale}" height="${7 * scale}" viewBox="0 0 ${width} 7" shape-rendering="crispEdges"><path fill="currentColor" d="${letters.map(glyphPath).join("")}"/></svg>`;
+	}
 	// src/report/plain.ts
 	/** Plain words for what tools say: SonarQube messages, error texts and long reasons, each cut to one line. */
 	/**
@@ -381,91 +466,6 @@
 			return repos.length === 1 ? ranges : `${repo} ${ranges}`;
 		}).join(", ");
 	}
-	// src/page/html.ts
-	/** Small HTML builders. Everything that comes from the report goes through `esc` or `inline`. */
-	const ENTITIES = {
-		"&": "&amp;",
-		"<": "&lt;",
-		">": "&gt;",
-		"\"": "&quot;",
-		"'": "&#39;"
-	};
-	const esc = (text) => text.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-	/** Escaped text with its `code` spans as <code>. */
-	const inline = (text) => text.split("`").map((part, i, all) => i % 2 === 1 && i < all.length - 1 ? `<code>${esc(part)}</code>` : esc(part)).join("");
-	/** The report's plain words are written for Markdown, where `<` is already an entity. */
-	const fromMarkdown = (text) => text.replaceAll("&lt;", "<");
-	/** A link out of the page, or just its label when the address is not a web address. */
-	function link(label, url, className = "") {
-		if (!/^https?:\/\//.test(url)) return esc(label);
-		return `<a class="${esc(className)}" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
-	}
-	/** 5x7 pixel letters: one byte per column, the lowest bit is the top row. */
-	const GLYPHS = {
-		" ": "0000000000",
-		"!": "00005F0000",
-		"%": "2313086462",
-		"'": "0008070300",
-		",": "0080703000",
-		"-": "0808080808",
-		".": "0000606000",
-		"/": "2010080402",
-		":": "0000140000",
-		"?": "0201590906",
-		"#": "147F147F14",
-		"✓": "1020100804",
-		0: "3E5149453E",
-		1: "00427F4000",
-		2: "7249494946",
-		3: "2141494D33",
-		4: "1814127F10",
-		5: "2745454539",
-		6: "3C4A494931",
-		7: "4121110907",
-		8: "3649494936",
-		9: "464949291E",
-		A: "7C1211127C",
-		B: "7F49494936",
-		C: "3E41414122",
-		D: "7F4141413E",
-		E: "7F49494941",
-		F: "7F09090901",
-		G: "3E41415173",
-		H: "7F0808087F",
-		I: "00417F4100",
-		J: "2040413F01",
-		K: "7F08142241",
-		L: "7F40404040",
-		M: "7F021C027F",
-		N: "7F0408107F",
-		O: "3E4141413E",
-		P: "7F09090906",
-		Q: "3E4151215E",
-		R: "7F09192946",
-		S: "2649494932",
-		T: "03017F0103",
-		U: "3F4040403F",
-		V: "1F2040201F",
-		W: "3F4038403F",
-		X: "6314081463",
-		Y: "0304780403",
-		Z: "6159494D43"
-	};
-	function glyphPath(char, at) {
-		const columns = GLYPHS[char] ?? GLYPHS["?"] ?? "";
-		let path = "";
-		for (let column = 0; column < 5; column++) {
-			const bits = Number.parseInt(columns.slice(column * 2, column * 2 + 2), 16);
-			for (let row = 0; row < 7; row++) if (bits >> row & 1) path += `M${at * 6 + column} ${row}h1v1h-1z`;
-		}
-		return path;
-	}
-	/** Text in pixel letters, `scale` CSS pixels to a dot, read out as normal text. */
-	function pixelText(text, scale, className = "") {
-		const letters = [...text.toUpperCase()];
-		const width = Math.max(1, letters.length * 6 - 1);
-		return `<svg class="px ${esc(className)}" role="img" aria-label="${esc(text)}" width="${width * scale}" height="${7 * scale}" viewBox="0 0 ${width} 7" shape-rendering="crispEdges"><path fill="currentColor" d="${letters.map(glyphPath).join("")}"/></svg>`;
-	}
 	// src/report/risk.ts
 	/**
 	* How careful a review should be, judged only by the path of the file the issue is in. The first rule
@@ -579,29 +579,30 @@
 			text: `high risk: ${risk}`,
 			tone: "risk"
 		}], ...same.length === 0 ? [] : [{
-			text: `may conflict: ${prSpan(same)}`,
+			text: `same file as ${prSpan(same)}`,
 			tone: "conflict"
 		}]];
 	}
-	function gateText(job, tz) {
+	function gateText(job, tz, helped) {
 		if (job.gates.length === 0) return "no gate result in the log";
-		return job.gates.map((g) => {
+		const text = job.gates.map((g) => {
 			const issues = g.newIssues === void 0 ? "" : `, ${plural(g.newIssues, "new issue")}`;
 			const failing = g.failing.length === 0 ? "" : ` (${g.failing.join("; ")})`;
 			return `round ${g.round} at ${formatClock(g.at, tz)}: ${g.status === "TIMEOUT" ? "no answer in time" : g.status}${issues}${failing}`;
 		}).join(", then ");
+		return helped ? `${text} (green after a human stepped in)` : text;
 	}
-	function prFacts(job, report, open) {
+	function prFacts(job, report, open, helped) {
 		const same = sameFile(job, open);
 		const risk = highRisk(job);
 		return [
 			["SonarQube said", job.message ?? job.rule ?? job.issueKey],
 			...job.file === void 0 ? [] : [["Where", `\`${job.file}\``]],
 			...job.rule === void 0 ? [] : [["Rule", job.rule]],
-			["Quality gate", gateText(job, report.timeZone)],
-			...risk === void 0 ? [] : [["Why high risk", `by its path only: ${risk}`]],
-			...same.length === 0 ? [] : [["Conflict", `${prSpan(same)} fixes an issue in the same file`]],
-			["Written by", "AI wrote the code in this PR. I never merge."]
+			["Gate", gateText(job, report.timeZone, helped)],
+			...risk === void 0 ? [] : [["Why it's risky", `by its path only: ${risk}`]],
+			...same.length === 0 ? [] : [["May conflict with", `${prSpan(same)}, which fix an issue in the same file`]],
+			["Written by", "The agent wrote the code in this PR. I never merge."]
 		];
 	}
 	function readyRow(job, report, open) {
@@ -611,11 +612,8 @@
 			title: issueOf(job),
 			...whereOf(job),
 			...linkOf(job),
-			badges: [...riskBadges(job, open), ...helped ? [{
-				text: "green after a human stepped in",
-				tone: "note"
-			}] : []],
-			facts: prFacts(job, report, open)
+			badges: riskBadges(job, open),
+			facts: prFacts(job, report, open, helped)
 		};
 	}
 	/** The row to read before any other, or undefined when there is no open PR. */
@@ -648,8 +646,7 @@
 		const fold = high.length > 0 && rest.length > 1;
 		return {
 			id: "ready",
-			tab: "Ready",
-			heading: "Ready to review",
+			heading: "Case file: ready to review",
 			count: green.length,
 			intro: `Their quality gate was green.${split} Riskiest first, judged by file path. I never merge.`,
 			rows: (fold ? high : green).map(row),
@@ -684,7 +681,6 @@
 		};
 		return {
 			id: "by-hand",
-			tab: "By hand",
 			heading: "Check by hand",
 			count: unchecked.length,
 			rows: unchecked.length === 0 ? [] : [one ?? all]
@@ -702,9 +698,17 @@
 		if (kind === "gate timeout") return { stamp: "CHECK BY HAND" };
 		return kind === "failure" && lostRuns >= 3 ? { stamp: "LOST TO OUTAGE" } : {};
 	}
+	/** What an incident cost, in a few words. */
+	function impactOf({ kind, budgetPercent }, hit) {
+		if (budgetPercent !== null) return `${budgetPercent}% of the run budget`;
+		if (kind === "budget") return `${plural(hit, "fix", "fixes")} had to wait`;
+		if (kind === "gate timeout") return `${plural(hit, "PR")} unchecked`;
+		return hit === 0 ? "" : `${plural(hit, "job")} hit`;
+	}
 	function incidentRow(incident, report) {
 		const { start, end, title, text, budgetPercent, rawError, count } = incident;
 		const jobs = jobsOf(report);
+		const items = byRisk(jobsHitBy(incident, jobs)).map((job) => asItem(job, openPrs(jobs)));
 		return {
 			...incidentStamp(incident),
 			...start === null ? {} : { time: formatSpan(start, end ?? start, report.timeZone) },
@@ -715,7 +719,8 @@
 			}],
 			facts: [["What happened", text], ["How often", plural(count, "time")]],
 			...rawError === null ? {} : { raw: rawError },
-			items: byRisk(jobsHitBy(incident, jobs)).map((job) => asItem(job, openPrs(jobs)))
+			items,
+			impact: impactOf(incident, items.length)
 		};
 	}
 	/** The part before the first colon, when there is one: the rest of the sentence is in the detail. */
@@ -795,9 +800,8 @@
 			facts: [["In full", text]]
 		}));
 	}
-	const section = (id, tab, heading, rows, intro, count = rows.length) => ({
+	const section = (id, heading, rows, intro, count = rows.length) => ({
 		id,
-		tab,
 		heading,
 		rows,
 		count,
@@ -810,11 +814,11 @@
 		return [
 			readySection(report),
 			byHandSection(report),
-			section("around", "Went wrong", "What went wrong around me", incidents.map((i) => incidentRow(i, report))),
-			section("mistakes", "My mistakes", "What I got wrong", mistakes.map(mistakeRow)),
-			section("human", "A human", "What a human did", humanRows(report), "People write this list, never me. It changes none of my counts."),
-			section("your-call", "Your call", "Your call", decisionRows(decisions), "I changed nothing for these. My reasons are inside.", counts.yourCall),
-			section("docs", "Docs vs code", "Docs vs code", docsRows(report), `From ${plural(report.facts.claims.checked, "checked claim")}. I open no PR for these.`)
+			section("around", "Incident report", incidents.map((i) => incidentRow(i, report))),
+			section("mistakes", "Memo: what I got wrong", mistakes.map(mistakeRow)),
+			section("human", "Visitor sign-in sheet", humanRows(report), "People write this list, never me. It changes none of my counts."),
+			section("your-call", "Your call", decisionRows(decisions), "I changed nothing for these. My reasons are inside.", counts.yourCall),
+			section("docs", "Docs vs code", docsRows(report), `From ${plural(report.facts.claims.checked, "checked claim")}. I open no PR for these.`)
 		].filter((s) => s.count > 0);
 	}
 	// src/page/signoffs.ts
@@ -889,9 +893,10 @@
 		const start = `Look at PR #${lookFirst.prNumber} first.`;
 		const area = /^high risk by path: (.+)$/.exec(lookFirst.why)?.[1];
 		if (area === void 0) return `${start} It's ${lookFirst.why}.`;
-		return `${start} It changes ${/\bsort/i.test(lookFirst.issue) ? "how something is sorted in " : ""}the ${area} code.`;
+		if (/\bsort/i.test(lookFirst.issue)) return `${start} It touches the code that sorts things in ${area}. The order is the same today, but check it.`;
+		return `${start} It changes the ${area} code.`;
 	}
-	function incidentLine(report) {
+	function incidentLine$1(report) {
 		const { incidents, mistakes } = report.summary;
 		const [failure] = repeatedFailures(report);
 		if (failure !== void 0 && failure.start !== null) {
@@ -940,7 +945,7 @@
 				on: "look-first"
 			},
 			{
-				say: incidentLine(report),
+				say: incidentLine$1(report),
 				mood: "sheepish",
 				on: "around"
 			},
@@ -961,7 +966,7 @@
 			},
 			{
 				say: "Welp, time to sleep!",
-				mood: "yawn",
+				mood: "sigh",
 				on: "postcard"
 			}
 		].flatMap(({ say, mood, on }) => say === void 0 ? [] : [{
@@ -971,54 +976,129 @@
 		}]);
 	}
 	// src/page/render.ts
-	/** The desk's HTML, in three layers: the glance, one line per item, and a detail that opens on click. */
-	const STAMP_TONES = {
-		"READY TO REVIEW": "olive",
-		"CHECK BY HAND": "amber",
-		"YOUR CALL": "amber",
-		"LOST TO OUTAGE": "brick",
-		"A HUMAN DID THIS": "deep"
-	};
-	const facePath = (mood, eyebags) => `assets/william/${mood}-${eyebags}.png`;
-	const stampHtml = (stamp) => `<span class="stamp ${STAMP_TONES[stamp]}">${stamp}</span>`;
-	const badgeHtml = ({ text, tone }) => `<span class="badge ${tone}">${esc(text)}</span>`;
-	const badgesHtml = (badges) => badges.length === 0 ? "" : `<span class="badges">${badges.map(badgeHtml).join("")}</span>`;
-	const whereHtml = (where) => where === void 0 ? "" : `<span class="where">${esc(where)}</span>`;
+	/** The desk's HTML: one sheet of paper per section, laid out by site/style.css. */
+	const facePath = (mood, eyebags) => `assets/william/${mood}-${eyebags}.svg`;
 	const linkHtml = (item) => item.link === void 0 ? "" : link(item.link.label, item.link.url, "pr");
-	function aiHtml(ai) {
-		if (ai === void 0) return "";
-		const options = ai.options.map((o) => `<li>${inline(o)}</li>`).join("");
-		return `<div class="ai-text"><span class="badge ai">AI-written</span><p>${inline(ai.reason)}</p>${options === "" ? "" : `<p>Options:</p><ol>${options}</ol>`}</div>`;
+	const whereHtml = (where) => where === void 0 ? "" : `<span class="where">${esc(where)}</span>`;
+	/** The one red margin note a line gets: its risk, or else the file it shares. */
+	const noteOf = (badges) => badges.find((b) => b.tone === "risk" || b.tone === "conflict")?.text;
+	const noteHtml = (badges) => {
+		const note = noteOf(badges);
+		return note === void 0 ? "" : `<span class="note">${esc(note)}</span>`;
+	};
+	const fieldsHtml = (facts) => facts.map(([label, text]) => `<span class="lbl">${esc(label)}</span><span class="v">${inline(text)}</span>`).join("");
+	const itemHtml = (item) => `<li>${[
+		`<span class="title">${inline(item.title)}</span>`,
+		whereHtml(item.where),
+		noteHtml(item.badges),
+		linkHtml(item)
+	].filter((part) => part !== "").join(" ")}</li>`;
+	const itemsHtml = (items) => items === void 0 || items.length === 0 ? "" : `<ul class="items">${items.map(itemHtml).join("")}</ul>`;
+	/** One line of a case file: a box, the title, a margin note and the PR; it opens into typed fields. */
+	function rowHtml(row, lookWhy) {
+		const look = lookWhy !== void 0;
+		const byAgent = row.badges.some((b) => b.tone === "ai") && !row.facts.some(([label]) => label === "Written by");
+		const facts = [
+			...look ? [["Look first because", lookWhy]] : [],
+			...row.facts,
+			...byAgent ? [["Written by", "The agent."]] : []
+		];
+		const summary = `<span class="box" aria-hidden="true"></span><span class="t"><span>${inline(row.title)}</span></span>${noteHtml(row.badges)}${linkHtml(row)}`;
+		return `<li class="row${look ? " look" : ""}"${look ? " id=\"look-first\"" : ""}><details${look ? " open" : ""}><summary>${summary}</summary><div class="fields">${fieldsHtml(facts)}${itemsHtml(row.items)}</div></details></li>`;
 	}
-	const itemHtml = (item) => `<li><span class="title">${inline(item.title)}</span> ${whereHtml(item.where)} ${badgesHtml(item.badges)} ${linkHtml(item)}${aiHtml(item.ai)}</li>`;
-	function detailHtml(row) {
-		const facts = row.facts.map(([label, text]) => `<div><dt>${esc(label)}</dt><dd>${inline(text)}</dd></div>`).join("");
-		const items = (row.items ?? []).map(itemHtml).join("");
+	const head = (id, heading, note) => `<div class="formhead"><h2 id="${id}-title">${esc(heading)}</h2>${note === "" ? "" : `<span class="no">${esc(note)}</span>`}</div>`;
+	const sheet = (id, className, inner) => `<section class="sheet ${className}" id="${id}" aria-labelledby="${id}-title">${inner}</section>`;
+	const introHtml = (intro) => intro === void 0 ? "" : `<p class="intro">${esc(intro)}</p>`;
+	/** What a sheet says about its own size, top right. */
+	const NOTES = {
+		ready: (n) => `${plural(n, "PR")} passed the gate`,
+		"by-hand": (n) => plural(n, "PR"),
+		around: (n) => plural(n, "incident"),
+		human: () => "everything a human did",
+		docs: (n) => plural(n, "claim")
+	};
+	const noteFor = ({ id, count }) => NOTES[id]?.(count) ?? "";
+	function lookOf(report) {
+		const row = lookFirstRow(report);
+		const { lookFirst } = report.summary;
+		if (row === void 0 || lookFirst === null) return void 0;
+		return {
+			row,
+			why: `${lookFirst.why.charAt(0).toUpperCase()}${lookFirst.why.slice(1)}.`
+		};
+	}
+	const sameLink = (a, b) => a.link !== void 0 && a.link.url === b.link?.url && a.link.label === b.link.label;
+	/** The sheet that has to carry the look-first PR itself, because none of its own lines is that PR. */
+	function lookHome(sections, look) {
+		if (look === void 0) return void 0;
+		const cases = sections.filter((s) => s.id === "ready" || s.id === "by-hand");
+		if (cases.some((s) => s.rows.some((r) => sameLink(r, look.row)))) return void 0;
+		const wanted = look.row.stamp === "CHECK BY HAND" ? "by-hand" : "ready";
+		return (cases.find((s) => s.id === wanted) ?? cases[0])?.id;
+	}
+	function caseRows(section, look, carries) {
+		const lines = section.rows.map((row) => look !== void 0 && sameLink(row, look.row) ? rowHtml(row, look.why) : rowHtml(row));
+		if (carries && look !== void 0) lines.unshift(rowHtml(look.row, look.why));
+		return `<ul class="rows">${lines.join("")}</ul>`;
+	}
+	/** Case files and the plain list of doc claims: lines that open. */
+	function casesSheet(section, report, look, carries) {
+		const { id, heading, more } = section;
+		const conflicts = id === "ready" ? riskyConflicts(report).map((text) => `<p class="conflict">${inline(text)}</p>`).join("") : "";
+		const fold = more === void 0 ? "" : `<details class="more"><summary>${esc(more.label)}</summary><ul class="rows">${more.rows.map((r) => rowHtml(r)).join("")}</ul></details>`;
+		return sheet(id, id === "docs" ? "plain" : "case", `${head(id, heading, noteFor(section))}${introHtml(section.intro)}${caseRows(section, look, carries)}${conflicts}${fold}`);
+	}
+	const RAW_SHOWN = 110;
+	function incidentLine(row) {
+		const raw = row.raw?.replace(/\s+/g, " ");
+		const shown = raw === void 0 ? "" : `<div class="raw">${esc(raw.length > RAW_SHOWN ? `${raw.slice(0, RAW_SHOWN)}…` : raw)}</div>`;
+		const full = row.raw === void 0 || row.raw.length <= RAW_SHOWN ? "" : `<span class="lbl">The first error, as logged</span><span class="v raw-full">${esc(row.raw)}</span>`;
+		const hit = row.items?.length ?? 0;
+		const more = `<details class="rest"><summary>${hit === 0 ? "In full" : `In full, and the ${plural(hit, "job")} it hit`}</summary><div class="fields">${fieldsHtml(row.facts)}${full}${itemsHtml(row.items)}</div></details>`;
+		return `<tr><td class="when">${esc(row.time ?? "")}</td><td><span class="ttl">${inline(row.title)}</span>${shown}${more}</td><td class="imp">${esc(row.impact ?? "")}</td></tr>`;
+	}
+	function incidentSheet(section) {
+		const table = `<table class="incidents"><thead><tr><th scope="col">When</th><th scope="col">What happened</th><th scope="col">Impact</th></tr></thead><tbody>${section.rows.map(incidentLine).join("")}</tbody></table>`;
+		return sheet(section.id, "incident", `${head(section.id, section.heading, noteFor(section))}${table}`);
+	}
+	const factOf = (row, label) => row.facts.find(([l]) => l === label)?.[1];
+	const firstName = (who) => who.split(" ")[0] ?? who;
+	function memoSheet(section) {
+		const bullets = section.rows.map((row) => `<li>${inline(factOf(row, "In full") ?? row.title)}</li>`).join("");
+		const byAgent = section.rows.some((row) => row.badges.some((b) => b.tone === "ai")) ? `<p class="by">written by the agent</p>` : "";
+		return sheet(section.id, "memo", `${head(section.id, section.heading, "")}<dl class="to"><dt class="lbl">To</dt><dd>Day shift</dd><dt class="lbl">From</dt><dd>William A., night desk</dd></dl><ul>${bullets}</ul>${byAgent}<div class="sig" aria-label="Signed W. A.">W. A.</div>`);
+	}
+	function signInLine(row) {
+		const who = firstName(factOf(row, "Who") ?? "");
+		const rest = row.facts.filter(([label]) => label !== "Who" && label !== "What");
+		const aside = row.badges.map((b) => `<span class="aside">${esc(b.text)}</span>`).join(" ");
+		const more = rest.length === 0 ? "" : `<details class="rest"><summary>Evidence</summary><div class="fields">${fieldsHtml(rest)}</div></details>`;
+		return `<tr><td>${esc(row.time ?? "")}</td><td>${esc(who)}</td><td>${inline(row.title)}${aside === "" ? "" : ` ${aside}`}${more}</td><td class="s">${esc(who)}</td></tr>`;
+	}
+	function signInSheet(section) {
+		const table = `<table class="signin"><thead><tr><th scope="col">Time</th><th scope="col">Name</th><th scope="col">What they did</th><th scope="col">Signed</th></tr></thead><tbody>${section.rows.map(signInLine).join("")}</tbody></table>`;
+		return sheet(section.id, "signin-sheet", `${head(section.id, section.heading, noteFor(section))}${introHtml(section.intro)}${table}`);
+	}
+	function slipHtml(item) {
+		const text = (item.ai?.reason ?? "").replace(/\s+/g, " ").trim();
+		const first = firstSentence(text);
+		const rest = text.slice(first.length).trim();
+		const options = (item.ai?.options ?? []).map((o) => `<li>${inline(o)}</li>`).join("");
+		const more = rest === "" && options === "" ? "" : `<details class="rest"><summary>Read the rest</summary>${rest === "" ? "" : `<p>${inline(rest)}</p>`}${options === "" ? "" : `<p>Options:</p><ol>${options}</ol>`}</details>`;
 		return [
-			facts === "" ? "" : `<dl>${facts}</dl>`,
-			row.raw === void 0 ? "" : `<p class="label">The first error, as logged</p><pre>${esc(row.raw)}</pre>`,
-			items === "" ? "" : `<ul class="items">${items}</ul>`,
-			aiHtml(row.ai)
+			`<article class="slip"><div class="head"><span>Your call</span><span>no PR opened</span></div>`,
+			`<h3>${inline(item.title)}</h3>${item.where === void 0 ? "" : `<div class="where">${esc(item.where)}</div>`}`,
+			`<p>${inline(first)}</p>${more}<div class="by">written by the agent</div></article>`
 		].join("");
 	}
-	function rowHtml(row) {
-		const time = row.time === void 0 ? "" : `<span class="time">${esc(row.time)}</span>`;
-		return `<li class="row"><details><summary>${`${row.stamp === void 0 ? "" : stampHtml(row.stamp)}${time}<span class="title">${inline(row.title)}</span>${badgesHtml(row.badges)}`}</summary><div class="detail">${detailHtml(row)}</div></details>${linkHtml(row)}</li>`;
-	}
-	const rowsHtml = (rows) => `<ul class="rows">${rows.map(rowHtml).join("")}</ul>`;
-	function sectionHtml({ id, heading, count, intro, rows, more }) {
-		return [
-			`<section class="part" id="${id}" aria-labelledby="${id}-title"><h2 id="${id}-title">${esc(heading)} <b>${count}</b></h2>`,
-			intro === void 0 ? "" : `<p class="intro">${esc(intro)}</p>`,
-			rowsHtml(rows),
-			more === void 0 ? "" : `<details class="more"><summary>${esc(more.label)}</summary>${rowsHtml(more.rows)}</details>`,
-			"</section>"
-		].join("");
+	function slipsSection(section) {
+		const slips = section.rows.flatMap((row) => row.items ?? []).map(slipHtml).join("");
+		return `<section class="slipsec" id="${section.id}" aria-labelledby="${section.id}-title"><h2 id="${section.id}-title">${esc(section.heading)} <b>${section.count}</b></h2>${introHtml(section.intro)}<div class="slips">${slips}</div></section>`;
 	}
 	function chainHtml({ logChain }) {
 		if (logChain === null || logChain.lines === 0) return "";
 		const text = logChain.ok ? `LOG CHAIN VERIFIED ✓ ${logChain.lines}` : "LOG CHAIN NOT VERIFIED";
-		return `<span class="chain ${logChain.ok ? "olive" : "brick"}" title="${esc(plural(logChain.lines, "log line"))}">${pixelText(text, 2)}</span>`;
+		return `<span class="chain ${logChain.ok ? "ok" : "no"}" title="${esc(plural(logChain.lines, "log line"))}">${pixelText(text, 2)}</span>`;
 	}
 	/** `13:44`, or nothing when the log has no times. */
 	const clockOf = (ms, report) => ms === null ? "" : formatClock(ms, report.timeZone);
@@ -1033,12 +1113,12 @@
 		timeZone: "UTC"
 	}).format(Date.parse(`${date}T00:00:00Z`)).toUpperCase();
 	function postmark(report) {
-		const text = (y, words) => `<text x="39" y="${y}" text-anchor="middle" font-size="13" fill="currentColor" stroke="none" font-family="monospace">${esc(words)}</text>`;
+		const text = (y, words) => `<text x="39" y="${y}" text-anchor="middle" font-size="13" fill="currentColor" stroke="none">${esc(words)}</text>`;
 		return `<svg class="mark" width="78" height="78" viewBox="0 0 78 78" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><circle cx="39" cy="39" r="35"/><circle cx="39" cy="39" r="25"/>${text(37, postmarkDay(report.date))}${text(51, clockOf(report.facts.end, report))}</svg>`;
 	}
 	function numbersHtml({ summary: { counts } }) {
-		const number = (n, label, tone) => `<div class="${tone}">${pixelText(String(n), 5)}<span>${label}</span></div>`;
-		return `<div class="nums">${number(counts.prs, counts.prs === 1 ? "PR to review" : "PRs to review", "olive")}${number(counts.yourCall, "your call", "amber")}${number(counts.lostRuns, counts.lostRuns === 1 ? "run lost" : "runs lost", "brick")}</div>`;
+		const number = (n, label, tone) => `<div class="${tone}">${pixelText(String(n), 7)}<small>${label}</small></div>`;
+		return `<div class="nums">${number(counts.prs, counts.prs === 1 ? "PR to review" : "PRs to review", "prs")}${number(counts.yourCall, "your call", "calls")}${number(counts.lostRuns, counts.lostRuns === 1 ? "run lost" : "runs lost", "lost")}</div>`;
 	}
 	function postcardHtml(report) {
 		const { verdict, reason } = report.summary;
@@ -1047,37 +1127,81 @@
 		const all = tally(report);
 		const shift = shiftText(report);
 		return [
-			`<article class="card post" id="postcard"><div class="view"><img alt="" src="assets/postcard.svg"><div class="greet">${pixelText("GREETINGS FROM", 2)}${pixelText("LAST NIGHT", 4, "brick")}</div>`,
-			`<div class="band ${isBadNight(report) ? "bad" : ""}">${pixelText(verdict.replace(/^An? /, "").replace(/\.$/, ""), 3)}</div></div>`,
-			`<div class="back"><div class="postage"><img alt="" src="${facePath(mood, eyebags)}"></div>${postmark(report)}`,
+			`<section class="sheet postcard" id="postcard" aria-label="Postcard"><div class="front"><img alt="" src="assets/postcard.svg"><div class="greet">${pixelText("GREETINGS FROM", 3)}${pixelText("LAST NIGHT", 6)}</div>`,
+			`<div class="band${isBadNight(report) ? " bad" : ""}">${pixelText(verdict.replace(/^An? /, "").replace(/\.$/, ""), 5)}</div></div>`,
+			`<div class="back"><div class="stampbox"><img alt="" src="${facePath(mood, eyebags)}"></div>${postmark(report)}`,
 			`<p class="dear">Dear day shift,<br>${all === "" ? "" : `${esc(all)}.`}</p>`,
 			numbersHtml(report),
 			`<p class="why"><strong>${esc(verdict)}</strong> ${esc(reason)}</p>`,
-			shift === "" ? "" : `<p class="shift">Shift ${shift} (${formatDuration(durationMs ?? 0)}, ${esc(report.timeZone)}). Handed over ${clockOf(end, report)}.</p>`,
+			shift === "" ? "" : `<p class="meta">Shift ${shift} (${formatDuration(durationMs ?? 0)}, ${esc(report.timeZone)}). Handed over ${clockOf(end, report)}.</p>`,
 			chainHtml(report),
-			"</div></article>"
+			"</div></section>"
 		].join("");
 	}
-	function lookFirstHtml(report) {
-		const row = lookFirstRow(report);
-		const { lookFirst } = report.summary;
-		if (row === void 0 || lookFirst === null) return "";
-		const why = `${lookFirst.why.charAt(0).toUpperCase()}${lookFirst.why.slice(1)}.`;
-		const conflicts = riskyConflicts(report).map((text) => `<p class="conflict-line">${inline(text)}</p>`).join("");
-		return [
-			`<article class="card first" id="look-first"><div class="first-head"><h2>Look first</h2>${row.stamp === void 0 ? "" : stampHtml(row.stamp)}</div>`,
-			`<p class="first-title">${linkHtml(row)} <span class="title">${inline(row.title)}</span></p>`,
-			`<p class="why">${esc(why)}${lookFirst.file === null ? "" : ` <span class="where">${esc(packagePath(lookFirst.file))}</span>`}</p>`,
-			`<details><summary>Why, and what the gate said</summary><div class="detail">${detailHtml(row)}</div></details>${conflicts}</article>`
-		].join("");
-	}
+	/** Every section on its own piece of paper: cases and docs on the left, the incident report, memo and sign-in sheet on the right, the slips below. */
 	function deskHtml(report, sections) {
 		const { opener } = report;
-		const intro = opener === null ? "" : `<p class="opener">${esc(opener)} <span class="badge ai">AI-written</span></p>`;
+		const note = opener === null ? "" : `<p class="opener">${esc(opener)} <span class="by">written by the agent</span></p>`;
 		const nothing = sections.length === 0 ? `<p class="opener">Nothing needs you this morning.</p>` : "";
-		return `${postcardHtml(report)}${intro}${lookFirstHtml(report)}${sections.map(sectionHtml).join("")}${nothing}`;
+		const look = lookOf(report);
+		const home = lookHome(sections, look);
+		const sheetOf = (section) => {
+			if (section.id === "around") return incidentSheet(section);
+			if (section.id === "mistakes") return memoSheet(section);
+			if (section.id === "human") return signInSheet(section);
+			return casesSheet(section, report, look, section.id === home);
+		};
+		const column = (className, ids) => {
+			const html = sections.filter((s) => ids.includes(s.id)).map(sheetOf).join("");
+			return html === "" ? "" : `<div class="${className}">${html}</div>`;
+		};
+		const slips = sections.filter((s) => s.id === "your-call").map(slipsSection).join("");
+		const desk = `${column("left", [
+			"ready",
+			"by-hand",
+			"docs"
+		])}${column("side", [
+			"around",
+			"mistakes",
+			"human"
+		])}`;
+		return `${postcardHtml(report)}${note}${desk === "" ? "" : `<div class="desk">${desk}</div>`}${slips}${nothing}`;
 	}
-	const navHtml = (sections) => [`<a class="tab" href="#postcard">Postcard</a>`, ...sections.map((s) => `<a class="tab" href="#${s.id}">${esc(s.tab)} <b>${s.count}</b></a>`)].join("");
+	/** Four kraft tabs; each also covers the sheets that belong under it, so the tour can mark the right one. */
+	const TABS = [
+		{
+			label: "Postcard",
+			targets: ["postcard"]
+		},
+		{
+			label: "To review",
+			targets: [
+				"ready",
+				"by-hand",
+				"docs",
+				"look-first"
+			]
+		},
+		{
+			label: "What went wrong",
+			targets: [
+				"around",
+				"mistakes",
+				"human"
+			]
+		},
+		{
+			label: "Your call",
+			targets: ["your-call"]
+		}
+	];
+	function navHtml(sections) {
+		const ids = /* @__PURE__ */ new Set(["postcard", ...sections.map((s) => s.id)]);
+		return TABS.flatMap(({ label, targets }) => {
+			const first = targets.find((id) => ids.has(id));
+			return first === void 0 ? [] : [`<a class="tab" href="#${first}" data-covers="${targets.join(" ")}">${esc(label)}</a>`];
+		}).join("");
+	}
 	/** The plain copies, always one click away. */
 	const plainLinks = ({ report, onboarding }) => [...report === null ? [] : [`<a class="tool" href="${esc(report)}">Plain report</a>`], ...onboarding === null ? [] : [`<a class="tool" href="${esc(onboarding)}">Onboarding</a>`]].join("");
 	function terminalHtml(report) {
@@ -1100,13 +1224,14 @@
 			if (node === null) throw new Error(`index.html has no ${selector}`);
 			return node;
 		};
-		const [nav, main, view, dock, line, live] = [
+		const [nav, main, view, dock, line, live, brand] = [
 			"#nav",
 			"main",
 			"#view",
 			"#dock",
 			"#line",
-			"#live"
+			"#live",
+			"#brand"
 		].map(find);
 		const [back, next, face, machine, cans] = [
 			"#back",
@@ -1118,6 +1243,7 @@
 		const portrait = find("#face img");
 		const { eyebags } = moodOf(report);
 		const sections = sectionsOf(report);
+		brand.innerHTML = pixelText("Night desk", 3);
 		view.innerHTML = deskHtml(report, sections);
 		nav.innerHTML = navHtml(sections);
 		const stops = tourOf(report).filter((s) => doc.getElementById(s.on) !== null);
@@ -1157,22 +1283,25 @@
 			dock.dataset["mode"] = to;
 			face.toggleAttribute("disabled", to !== "reading" && to !== "chat");
 		};
+		/** The tab whose sheets include `id` is the current one. */
 		const markTab = (id) => {
 			for (const tab of nav.querySelectorAll("a")) {
-				const current = tab.getAttribute("href") === `#${id}`;
+				const current = (tab.dataset["covers"] ?? "").split(" ").includes(id);
 				if (current) tab.setAttribute("aria-current", "true");
 				else tab.removeAttribute("aria-current");
 				if (current) nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - 20;
 			}
 		};
+		/** Rings what William talks about and dims the rest; a line inside a sheet keeps its sheet lit. */
 		const light = (id) => {
-			for (const node of view.querySelectorAll(".lit")) node.classList.remove("lit");
+			for (const node of view.querySelectorAll(".lit, .holds")) node.classList.remove("lit", "holds");
 			view.classList.toggle("dim", id !== void 0);
 			const node = id === void 0 ? null : doc.getElementById(id);
 			if (node === null) return;
 			node.classList.add("lit");
+			node.closest(".sheet:not(.lit)")?.classList.add("holds");
 			node.scrollIntoView({
-				block: "start",
+				block: "center",
 				behavior: calm ? "auto" : "smooth"
 			});
 		};

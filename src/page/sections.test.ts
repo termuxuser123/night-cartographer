@@ -29,8 +29,11 @@ describe("the sections of 22 December", () => {
 
   it("marks conflicts and the PRs a human helped", () => {
     const row = get(sections, "ready").rows.find((r) => r.link?.label === "PR #53");
-    expect(row?.badges.map((b) => b.text)).toEqual(["high risk: bank import", "may conflict: #68", "green after a human stepped in"]);
-    expect(fact(row, "Quality gate")).toMatch(/^round 1 at \d\d:\d\d: OK, 0 new issues$/);
+    expect(row?.badges.map((b) => b.text)).toEqual(["high risk: bank import", "same file as #68"]);
+    expect(fact(row, "Gate")).toMatch(/^round 1 at \d\d:\d\d: OK, 0 new issues \(green after a human stepped in\)$/);
+    expect(fact(row, "Why it's risky")).toBe("by its path only: bank import");
+    expect(fact(row, "May conflict with")).toBe("#68, which fix an issue in the same file");
+    expect(fact(row, "Written by")).toContain("The agent wrote the code");
   });
 
   it("collapses same-kind items into one row with a count", () => {
@@ -90,8 +93,8 @@ describe("other nights", () => {
     expect(get(sections, "ready").more).toBeUndefined();
     const [row] = get(sections, "by-hand").rows;
     expect(row).toMatchObject({ stamp: "CHECK BY HAND", link: { label: "PR #1" } });
-    expect(fact(row, "Quality gate")).toBe("round 1 at 00:00: ERROR, 1 new issue (coverage 50%), then round 2 at 00:00: no answer in time");
-    expect(fact(get(sections, "ready").rows[0], "Quality gate")).toBe("no gate result in the log");
+    expect(fact(row, "Gate")).toBe("round 1 at 00:00: ERROR, 1 new issue (coverage 50%), then round 2 at 00:00: no answer in time");
+    expect(fact(get(sections, "ready").rows[0], "Gate")).toBe("no gate result in the log");
   });
 
   it("stamps no outage on one failure, or on an incident without an error", () => {

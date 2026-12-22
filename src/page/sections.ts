@@ -34,6 +34,8 @@ export interface Item {
 export interface Row extends Item {
   readonly stamp?: Stamp;
   readonly time?: string;
+  /** What an incident cost, in a few words, for the incident report's last column. */
+  readonly impact?: string;
   readonly facts: readonly (readonly [label: string, text: string])[];
   /** Text exactly as logged. */
   readonly raw?: string;
@@ -42,7 +44,6 @@ export interface Row extends Item {
 
 export interface Section {
   readonly id: string;
-  readonly tab: string;
   readonly heading: string;
   readonly count: number;
   readonly intro?: string;
@@ -68,32 +69,33 @@ function riskBadges(job: FixJob, open: readonly FixJob[]): Badge[] {
   const same = sameFile(job, open);
   return [
     ...(risk === undefined ? [] : [{ text: `high risk: ${risk}`, tone: "risk" } as const]),
-    ...(same.length === 0 ? [] : [{ text: `may conflict: ${prSpan(same)}`, tone: "conflict" } as const]),
+    ...(same.length === 0 ? [] : [{ text: `same file as ${prSpan(same)}`, tone: "conflict" } as const]),
   ];
 }
 
-function gateText(job: FixJob, tz: string): string {
+function gateText(job: FixJob, tz: string, helped: boolean): string {
   if (job.gates.length === 0) return "no gate result in the log";
-  return job.gates
+  const text = job.gates
     .map((g) => {
       const issues = g.newIssues === undefined ? "" : `, ${plural(g.newIssues, "new issue")}`;
       const failing = g.failing.length === 0 ? "" : ` (${g.failing.join("; ")})`;
       return `round ${g.round} at ${formatClock(g.at, tz)}: ${g.status === "TIMEOUT" ? "no answer in time" : g.status}${issues}${failing}`;
     })
     .join(", then ");
+  return helped ? `${text} (green after a human stepped in)` : text;
 }
 
-function prFacts(job: FixJob, report: Report, open: readonly FixJob[]): [string, string][] {
+function prFacts(job: FixJob, report: Report, open: readonly FixJob[], helped: boolean): [string, string][] {
   const same = sameFile(job, open);
   const risk = highRisk(job);
   return [
     ["SonarQube said", job.message ?? job.rule ?? job.issueKey],
     ...(job.file === undefined ? [] : [["Where", `\`${job.file}\``] as [string, string]]),
     ...(job.rule === undefined ? [] : [["Rule", job.rule] as [string, string]]),
-    ["Quality gate", gateText(job, report.timeZone)],
-    ...(risk === undefined ? [] : [["Why high risk", `by its path only: ${risk}`] as [string, string]]),
-    ...(same.length === 0 ? [] : [["Conflict", `${prSpan(same)} fixes an issue in the same file`] as [string, string]]),
-    ["Written by", "AI wrote the code in this PR. I never merge."],
+    ["Gate", gateText(job, report.timeZone, helped)],
+    ...(risk === undefined ? [] : [["Why it's risky", `by its path only: ${risk}`] as [string, string]]),
+    ...(same.length === 0 ? [] : [["May conflict with", `${prSpan(same)}, which fix an issue in the same file`] as [string, string]]),
+    ["Written by", "The agent wrote the code in this PR. I never merge."],
   ];
 }
 
@@ -104,8 +106,8 @@ function readyRow(job: FixJob, report: Report, open: readonly FixJob[]): Row {
     title: issueOf(job),
     ...whereOf(job),
     ...linkOf(job),
-    badges: [...riskBadges(job, open), ...(helped ? [{ text: "green after a human stepped in", tone: "note" } as const] : [])],
-    facts: prFacts(job, report, open),
+    badges: riskBadges(job, open),
+    facts: prFacts(job, report, open, helped),
   };
 }
 
@@ -141,8 +143,7 @@ function readySection(report: Report): Section {
   const fold = high.length > 0 && rest.length > 1;
   return {
     id: "ready",
-    tab: "Ready",
-    heading: "Ready to review",
+    heading: "Case file: ready to review",
     count: green.length,
     intro: `Their quality gate was green.${split} Riskiest first, judged by file path. I never merge.`,
     rows: (fold ? high : green).map(row),
@@ -166,7 +167,7 @@ function byHandSection(report: Report): Section {
     facts: [["What that means", "They are open, but nothing had checked them when the shift ended."]],
     items: unchecked.map((job) => asItem(job, open)),
   };
-  return { id: "by-hand", tab: "By hand", heading: "Check by hand", count: unchecked.length, rows: unchecked.length === 0 ? [] : [one ?? all] };
+  return { id: "by-hand", heading: "Check by hand", count: unchecked.length, rows: unchecked.length === 0 ? [] : [one ?? all] };
 }
 
 /** The jobs an incident stopped, matched by the cause of their error. */
@@ -183,9 +184,18 @@ function incidentStamp({ kind, lostRuns }: Incident): { stamp?: Stamp } {
   return kind === "failure" && lostRuns >= REPEAT_LIMIT ? { stamp: "LOST TO OUTAGE" } : {};
 }
 
+/** What an incident cost, in a few words. */
+function impactOf({ kind, budgetPercent }: Incident, hit: number): string {
+  if (budgetPercent !== null) return `${budgetPercent}% of the run budget`;
+  if (kind === "budget") return `${plural(hit, "fix", "fixes")} had to wait`;
+  if (kind === "gate timeout") return `${plural(hit, "PR")} unchecked`;
+  return hit === 0 ? "" : `${plural(hit, "job")} hit`;
+}
+
 function incidentRow(incident: Incident, report: Report): Row {
   const { start, end, title, text, budgetPercent, rawError, count } = incident;
   const jobs = jobsOf(report);
+  const items = byRisk(jobsHitBy(incident, jobs)).map((job) => asItem(job, openPrs(jobs)));
   return {
     ...incidentStamp(incident),
     ...(start === null ? {} : { time: formatSpan(start, end ?? start, report.timeZone) }),
@@ -196,7 +206,8 @@ function incidentRow(incident: Incident, report: Report): Row {
       ["How often", plural(count, "time")],
     ],
     ...(rawError === null ? {} : { raw: rawError }),
-    items: byRisk(jobsHitBy(incident, jobs)).map((job) => asItem(job, openPrs(jobs))),
+    items,
+    impact: impactOf(incident, items.length),
   };
 }
 
@@ -258,8 +269,8 @@ function docsRows(report: Report): Row[] {
   }));
 }
 
-const section = (id: string, tab: string, heading: string, rows: readonly Row[], intro?: string, count = rows.length): Section => ({
-  id, tab, heading, rows, count, ...(intro === undefined ? {} : { intro }),
+const section = (id: string, heading: string, rows: readonly Row[], intro?: string, count = rows.length): Section => ({
+  id, heading, rows, count, ...(intro === undefined ? {} : { intro }),
 });
 
 /** Every section that has something to show, in reading order. */
@@ -269,10 +280,10 @@ export function sectionsOf(report: Report): Section[] {
   return [
     readySection(report),
     byHandSection(report),
-    section("around", "Went wrong", "What went wrong around me", incidents.map((i) => incidentRow(i, report))),
-    section("mistakes", "My mistakes", "What I got wrong", mistakes.map(mistakeRow)),
-    section("human", "A human", "What a human did", humanRows(report), "People write this list, never me. It changes none of my counts."),
-    section("your-call", "Your call", "Your call", decisionRows(decisions), "I changed nothing for these. My reasons are inside.", counts.yourCall),
-    section("docs", "Docs vs code", "Docs vs code", docsRows(report), `From ${plural(report.facts.claims.checked, "checked claim")}. I open no PR for these.`),
+    section("around", "Incident report", incidents.map((i) => incidentRow(i, report))),
+    section("mistakes", "Memo: what I got wrong", mistakes.map(mistakeRow)),
+    section("human", "Visitor sign-in sheet", humanRows(report), "People write this list, never me. It changes none of my counts."),
+    section("your-call", "Your call", decisionRows(decisions), "I changed nothing for these. My reasons are inside.", counts.yourCall),
+    section("docs", "Docs vs code", docsRows(report), `From ${plural(report.facts.claims.checked, "checked claim")}. I open no PR for these.`),
   ].filter((s) => s.count > 0);
 }

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clockTurn, handAngles, INTRO_MS } from "./intro.js";
@@ -7,6 +7,7 @@ import { ANY_NIGHT, BAD_NIGHT, lineFor, quipFor } from "./signoffs.js";
 import type { Sfx } from "./sound.js";
 import { startPage, type StartOptions } from "./start.js";
 import { dec22 } from "./test-report.js";
+import { ALL_MOODS } from "./tour.js";
 
 const site = (name: string): string => readFileSync(join(process.cwd(), "site", name), "utf8");
 const LINKS = { report: "morning-report.md", onboarding: "onboarding.md" };
@@ -123,7 +124,8 @@ describe("the page", () => {
   it("has a target for every tab, and no plain links when there are no copies", () => {
     start({ data: { NIGHTSHIFT_REPORT: dec22() } });
     const targets = [...document.querySelectorAll("#nav a")].map((a) => a.getAttribute("href")?.slice(1) ?? "");
-    expect(targets).toHaveLength(8);
+    expect([...document.querySelectorAll("#nav a")].map((a) => a.textContent)).toEqual(["Postcard", "To review", "What went wrong", "Your call"]);
+    expect(targets).toEqual(["postcard", "ready", "around", "your-call"]);
     expect(targets.every((id) => document.getElementById(id) !== null)).toBe(true);
     expect(document.querySelectorAll(".tools a")).toHaveLength(0);
   });
@@ -183,9 +185,9 @@ describe("the tour", () => {
   it("pauses when the reader looks around, and resumes where it was", () => {
     start();
     $("#next").click();
-    $('#nav a[href="#docs"]').click();
+    $('#nav a[href="#your-call"]').click();
     expect([dimmed(), text("#next")]).toEqual([false, "Resume"]);
-    expect($('#nav a[href="#docs"]').getAttribute("aria-current")).toBe("true");
+    expect($('#nav a[href="#your-call"]').getAttribute("aria-current")).toBe("true");
     $("#next").click();
     expect(document.querySelector(".lit")?.id).toBe("look-first");
     $("#ready summary").click();
@@ -331,6 +333,110 @@ describe("the cola machine", () => {
   it("needs the page's own elements", () => {
     $("#machine").remove();
     expect(() => start()).toThrow("index.html has no #machine");
+  });
+});
+
+describe("the spotlight", () => {
+  const current = (): string | null => document.querySelector('#nav a[aria-current]')?.textContent ?? null;
+
+  it("rings a line and keeps its sheet lit, and marks the tab that holds it", () => {
+    start();
+    expect([document.querySelector(".lit")?.id, current(), document.querySelector(".holds")]).toEqual(["postcard", "Postcard", null]);
+    $("#next").click();
+    const row = $(".lit");
+    expect([row.id, row.tagName, row.classList.contains("look")]).toEqual(["look-first", "LI", true]);
+    expect(row.closest(".sheet")?.id).toBe("ready");
+    expect($("#ready").classList.contains("holds")).toBe(true);
+    expect($("#ready").classList.contains("lit")).toBe(false);
+    expect([$("#view").classList.contains("dim"), current()]).toEqual([true, "To review"]);
+    expect(row.querySelector("details")?.hasAttribute("open")).toBe(true);
+    expect(row.querySelector(".note")?.textContent).toBe("high risk: database migrations");
+    $("#next").click();
+    expect([$(".lit").id, document.querySelector(".holds"), current()]).toEqual(["around", null, "What went wrong"]);
+    $("#next").click();
+    expect(current()).toBe("What went wrong");
+    $("#next").click();
+    expect([$(".lit").id, $(".lit").tagName, current()]).toEqual(["your-call", "SECTION", "Your call"]);
+    expect($("#your-call").querySelectorAll(".slip")).toHaveLength(5);
+  });
+
+  it("puts everything back with Skip all, and scrolls to the middle of the screen without smoothing when calm", () => {
+    start();
+    $("#next").click();
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "center", behavior: "auto" });
+    $("#skip").click();
+    expect([document.querySelector(".lit"), document.querySelector(".holds"), $("#view").classList.contains("dim"), current()]).toEqual([null, null, false, "Postcard"]);
+  });
+
+  it("scrolls smoothly when motion is allowed", () => {
+    start({ calm: false });
+    $("#next").click();
+    $("#next").click();
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "center", behavior: "smooth" });
+  });
+});
+
+describe("William's faces", () => {
+  const face = (): string => document.querySelector("#face img")?.getAttribute("src") ?? "";
+  const faceIn = (mood: string): string => `assets/william/${mood}-3.svg`;
+
+  it("starts on a vector face, and the tour only ever shows vector faces of the night's eyebags", () => {
+    expect(face()).toBe("assets/william/neutral-2.svg");
+    start();
+    const seen: string[] = [];
+    while (mode() === "tour") {
+      seen.push(face());
+      $("#next").click();
+    }
+    expect(seen[0]).toBe(faceIn("frazzled"));
+    expect(seen.at(-1)).toBe(faceIn("sigh"));
+    expect(seen.every((src) => /^assets\/william\/[a-z]+-3\.svg$/.test(src))).toBe(true);
+    expect(face()).toBe(faceIn("neutral"));
+  });
+
+  it("shows the cola machine's reactions with the same portrait", () => {
+    start();
+    $("#skip").click();
+    $("#machine").click();
+    const faces = [1, 0, 2].map((hand) => {
+      $(`[data-hand="${hand}"]`).click();
+      return face();
+    });
+    expect(faces).toEqual([faceIn("sheepish"), faceIn("neutral"), faceIn("sip")]);
+    $("#leave").click();
+    expect(face()).toBe(faceIn("neutral"));
+  });
+
+  it("draws the brand in pixel letters", () => {
+    start();
+    expect($("#brand svg").getAttribute("aria-label")).toBe("Night desk");
+  });
+});
+
+describe("the site's files", () => {
+  const moods = [...ALL_MOODS];
+  const css = site("style.css");
+
+  it("has every face as a vector, and no pixel William anywhere", () => {
+    const files = readdirSync(join(process.cwd(), "site/assets/william")).sort();
+    expect(files).toEqual(moods.flatMap((m) => [1, 2, 3].map((n) => `${m}-${n}.svg`)).sort());
+    expect(files).toHaveLength(18);
+    expect(site("index.html")).not.toMatch(/\.png|yawn/);
+    expect(site("index.html")).toContain('rel="icon" type="image/svg+xml" href="assets/william/neutral-2.svg"');
+    expect(site("index.html")).toContain('<button id="face"');
+  });
+
+  it("sets one body font, Courier Prime, with its licence", () => {
+    for (const file of ["CourierPrime-Regular.ttf", "CourierPrime-Bold.ttf", "CourierPrime-Italic.ttf", "OFL.txt"]) expect(existsSync(join(process.cwd(), "site/assets/fonts", file))).toBe(true);
+    expect(css).toContain('font-family: "Courier Prime"');
+    expect(css).not.toMatch(/Georgia|DejaVu/);
+  });
+
+  it("keeps crisp pixels only where the art is pixel art, and uses the approved palette", () => {
+    expect(css).not.toMatch(/(^|\n)\s*img\s*\{/);
+    expect(css.match(/image-rendering: pixelated/g)).toHaveLength(2);
+    for (const colour of ["#2e4a3f", "#ffffff", "#1c2541", "#4f7cac", "#c9d7e8", "#b8312f", "#ffe45c", "#6b7280", "#c9a66b"]) expect(css).toContain(colour);
+    expect(css).not.toMatch(/#(3f6f6d|f8efd8|efe2c2)/i);
   });
 });
 

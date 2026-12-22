@@ -1,4 +1,5 @@
 import { INVITE, play, type Hand } from "./cola.js";
+import { pixelText } from "./html.js";
 import { deskHtml, facePath, navHtml } from "./render.js";
 import type { Report } from "./report.js";
 import { sectionsOf } from "./sections.js";
@@ -33,11 +34,12 @@ export function setUpDesk(doc: Document, { report, sound, calm, random }: DeskOp
     if (node === null) throw new Error(`index.html has no ${selector}`);
     return node;
   };
-  const [nav, main, view, dock, line, live] = ["#nav", "main", "#view", "#dock", "#line", "#live"].map(find) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+  const [nav, main, view, dock, line, live, brand] = ["#nav", "main", "#view", "#dock", "#line", "#live", "#brand"].map(find) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
   const [back, next, face, machine, cans] = ["#back", "#next", "#face", "#machine", "#cans"].map(find) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
   const portrait = find("#face img") as HTMLImageElement;
   const { eyebags } = moodOf(report);
   const sections = sectionsOf(report);
+  brand.innerHTML = pixelText("Night desk", 3);
   view.innerHTML = deskHtml(report, sections);
   nav.innerHTML = navHtml(sections);
   // A stop needs its subject on the page.
@@ -80,21 +82,24 @@ export function setUpDesk(doc: Document, { report, sound, calm, random }: DeskOp
     dock.dataset["mode"] = to;
     face.toggleAttribute("disabled", to !== "reading" && to !== "chat");
   };
+  /** The tab whose sheets include `id` is the current one. */
   const markTab = (id: string): void => {
     for (const tab of nav.querySelectorAll("a")) {
-      const current = tab.getAttribute("href") === `#${id}`;
+      const current = (tab.dataset["covers"] ?? "").split(" ").includes(id);
       if (current) tab.setAttribute("aria-current", "true");
       else tab.removeAttribute("aria-current");
       if (current) nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - 20;
     }
   };
+  /** Rings what William talks about and dims the rest; a line inside a sheet keeps its sheet lit. */
   const light = (id: string | undefined): void => {
-    for (const node of view.querySelectorAll(".lit")) node.classList.remove("lit");
+    for (const node of view.querySelectorAll(".lit, .holds")) node.classList.remove("lit", "holds");
     view.classList.toggle("dim", id !== undefined);
     const node = id === undefined ? null : doc.getElementById(id);
     if (node === null) return;
     node.classList.add("lit");
-    node.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
+    node.closest(".sheet:not(.lit)")?.classList.add("holds");
+    node.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
   };
   const labelButtons = (): void => {
     next.textContent = paused ? "Resume" : at === stops.length - 1 ? "Finish" : "Next";

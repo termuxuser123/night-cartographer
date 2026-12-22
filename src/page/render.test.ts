@@ -30,7 +30,7 @@ describe("the desk", () => {
   const html = deskHtml(report, sectionsOf(report));
 
   it("opens with the verdict, the shift, the numbers, and where to look first", () => {
-    for (const text of ["A bad night.", "Shift 05:44–13:44 (8h 00m, Asia/Kolkata). Handed over 13:44.", "37 PRs to review, 5 calls for you", "22 DEC", "LOG CHAIN VERIFIED ✓ 1146", "High risk by path: database migrations.", "frazzled-3.png"]) {
+    for (const text of ["A bad night.", "Shift 05:44–13:44 (8h 00m, Asia/Kolkata). Handed over 13:44.", "37 PRs to review, 5 calls for you", "22 DEC", "LOG CHAIN VERIFIED ✓ 1146", "High risk by path: database migrations.", "assets/william/frazzled-3.svg"]) {
       expect(html).toContain(text);
     }
   });
@@ -39,8 +39,11 @@ describe("the desk", () => {
     expect(html).not.toMatch(/sample|QUALITY GATE PASSED|gate = green|it resumes|PR #14\b|06:14/i);
   });
 
-  it("marks every text an agent wrote", () => {
-    expect(html.match(/class="ai-text"><span class="badge ai">AI-written/g)).toHaveLength(5);
+  it("says on every slip that the agent wrote it, without a chip", () => {
+    expect(html.match(/<article class="slip">/g)).toHaveLength(5);
+    expect(html.match(/<div class="by">written by the agent<\/div>/g)).toHaveLength(5);
+    expect(html.match(/no PR opened/g)).toHaveLength(5);
+    expect(html).not.toMatch(/AI-written|class="badge/);
   });
 
   it("says so when the log chain is broken, and nothing when nobody checked", () => {
@@ -52,18 +55,17 @@ describe("the desk", () => {
     const quiet = quietNight();
     const empty = deskHtml({ ...quiet, opener: "All <calm>." }, []);
     expect(empty).toContain("Nothing needs you this morning.");
-    expect(empty).toContain('All &lt;calm&gt;. <span class="badge ai">');
+    expect(empty).toContain('All &lt;calm&gt;. <span class="by">written by the agent</span>');
     expect(empty).not.toContain('id="look-first"');
     expect(empty).not.toContain("Handed over");
     expect(shiftText(quiet)).toBe("");
     expect(terminalHtml(quiet)).toContain("<h1>night-cartographer · 1 message</h1><p>A quiet night.");
     const one = withSummary(quiet, { counts: { ...quiet.summary.counts, prs: 1, lostRuns: 1 } });
-    expect(deskHtml(one, [])).toContain("<span>PR to review</span>");
+    expect(deskHtml(one, [])).toContain("<small>PR to review</small>");
   });
 
   it("renders a bare row, and links only the plain copies there are", () => {
-    expect(rowHtml({ title: "x", badges: [], facts: [] })).toBe('<li class="row"><details><summary><span class="title">x</span></summary><div class="detail"></div></details></li>');
-    expect(rowHtml({ title: "x", badges: [], facts: [], ai: { reason: "r", options: [] } })).not.toContain("Options:");
+    expect(rowHtml({ title: "x", badges: [], facts: [] })).toBe('<li class="row"><details><summary><span class="box" aria-hidden="true"></span><span class="t"><span>x</span></span></summary><div class="fields"></div></details></li>');
     expect(plainLinks({ report: "a.md", onboarding: null })).toBe('<a class="tool" href="a.md">Plain report</a>');
     expect(postmarkDay("2026-01-05")).toBe("5 JAN");
   });

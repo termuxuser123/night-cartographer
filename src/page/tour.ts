@@ -6,7 +6,9 @@ import { signoffFor } from "./signoffs.js";
 
 /** William's lines, all from the report: the fact first in plain words, then at most one short aside. */
 
-export type Mood = "neutral" | "sip" | "frazzled" | "sheepish" | "yawn" | "wince";
+/** One William face per mood; each has three eyebag depths in site/assets/william. */
+export const ALL_MOODS = ["neutral", "sip", "frazzled", "sheepish", "sigh", "wince"] as const;
+export type Mood = (typeof ALL_MOODS)[number];
 
 export interface Stop {
   readonly say: string;
@@ -57,7 +59,9 @@ function lookFirstLine({ summary: { lookFirst } }: Report): string | undefined {
   const start = `Look at PR #${lookFirst.prNumber} first.`;
   const area = /^high risk by path: (.+)$/.exec(lookFirst.why)?.[1];
   if (area === undefined) return `${start} It's ${lookFirst.why}.`;
-  return `${start} It changes ${/\bsort/i.test(lookFirst.issue) ? "how something is sorted in " : ""}the ${area} code.`;
+  // A sorting fix touches the code that orders things; it does not change the order today.
+  if (/\bsort/i.test(lookFirst.issue)) return `${start} It touches the code that sorts things in ${area}. The order is the same today, but check it.`;
+  return `${start} It changes the ${area} code.`;
 }
 
 function incidentLine(report: Report): string | undefined {
@@ -112,7 +116,7 @@ export function tourOf(report: Report): Stop[] {
     { say: humanLine(report), mood: "sip", on: "human" },
     { say: yourCallLine(report), mood: "neutral", on: "your-call" },
     { say: signoffFor(report.date, isBadNight(report)), mood: isBadNight(report) ? "sheepish" : "sip", on: "postcard" },
-    { say: "Welp, time to sleep!", mood: "yawn", on: "postcard" },
+    { say: "Welp, time to sleep!", mood: "sigh", on: "postcard" },
   ];
   return stops.flatMap(({ say, mood, on }) => (say === undefined ? [] : [{ say, mood, on }]));
 }
