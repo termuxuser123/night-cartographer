@@ -96,12 +96,18 @@ export interface BudgetConfig {
   readonly maxFallbackRunsPerNight: number;
 }
 
+export interface ReportConfig {
+  /** `report.site_url`: where the handover page is published, with a trailing slash. Without it the Discord card has no link and no thumbnail. */
+  readonly siteUrl?: string;
+}
+
 export interface NightshiftConfig {
   readonly models: ModelsConfig;
   readonly limits: LimitsConfig;
   readonly repos: readonly RepoConfig[];
   readonly sonarFix: SonarFixConfig;
   readonly budget: BudgetConfig;
+  readonly report: ReportConfig;
 }
 
 const MINUTE_MS = 60_000;
@@ -127,6 +133,7 @@ export const DEFAULT_CONFIG: NightshiftConfig = {
   repos: [],
   sonarFix: { topIssues: 25, maxRepairRounds: 2 },
   budget: { maxTirionRunsPerNight: 80, maxFallbackRunsPerNight: 10 },
+  report: {},
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -400,6 +407,15 @@ function section(doc: Record<string, unknown>, key: string): Record<string, unkn
   return value;
 }
 
+/** `report.site_url`: an http(s) URL, kept with exactly one trailing slash so file names can be appended. */
+function parseReport(doc: Record<string, unknown>): ReportConfig {
+  const value = section(doc, "report")["site_url"];
+  if (value === undefined || value === null) return {};
+  if (!nonBlank(value)) throw new Error("report.site_url must be a non-blank string");
+  if (!/^https?:\/\/[^\s/]+\S*$/i.test(value.trim())) throw new Error("report.site_url must be an http(s) URL");
+  return { siteUrl: `${trimTrailingSlashes(value.trim())}/` };
+}
+
 /** The config from a parsed nightshift.yaml document; sections it leaves out keep their defaults. */
 export function parseNightshiftConfig(doc: unknown): NightshiftConfig {
   if (doc === undefined || doc === null) return DEFAULT_CONFIG;
@@ -430,6 +446,7 @@ export function parseNightshiftConfig(doc: unknown): NightshiftConfig {
         0,
       ),
     },
+    report: parseReport(doc),
   };
 }
 

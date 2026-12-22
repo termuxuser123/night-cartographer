@@ -81,7 +81,8 @@ The live page is public because this demo runs on a public open-source repo. For
 ```bash
 nightshift preflight    # Check env vars, Tirion profiles, SonarQube, GitHub, repo tests, OMEGA_HOME, disk
 nightshift worker       # Run the durable queue worker (supports --run-hours, --sweep, --report)
-nightshift report       # Generate the morning report (Markdown + JSON + onboarding.md)
+nightshift report       # Generate the morning report (Markdown + JSON + onboarding.md); posts a Discord card when DISCORD_WEBHOOK_URL is set
+nightshift post-report --report <morning-DATE.json> [--note TEXT] [--dry-run]   # Post an existing report's card; writes no file
 nightshift verify-log   # Verify hash-chained run log (>= 6h default) and all 6 Omega/nightshift stores
 nightshift check-run    # Verify a demo/limited job run
 nightshift tirion-smoke # Run one journaled Tirion smoke step

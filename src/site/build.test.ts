@@ -14,6 +14,7 @@ function siteDir(): string {
   const dir = tempDir();
   mkdirSync(join(dir, "assets"));
   writeFileSync(join(dir, "assets", "scene.svg"), "<svg></svg>");
+  cpSync(join(root, "site", "assets", "william"), join(dir, "assets", "william"), { recursive: true });
   return dir;
 }
 
@@ -26,7 +27,7 @@ function runsDir(nights: Readonly<Record<string, unknown>>): string {
   return dir;
 }
 
-const night = (extra: object = {}): object => ({ schema: MORNING_REPORT_SCHEMA, ...extra });
+const night = (extra: object = {}): object => ({ schema: MORNING_REPORT_SCHEMA, summary: { verdict: "A clean night." }, ...extra });
 
 describe("the site's arguments", () => {
   it("has defaults and takes every flag", () => {
@@ -55,6 +56,15 @@ describe("the site's data", () => {
     expect(script).toContain('window.NIGHTSHIFT_LINKS = {"report":null,"onboarding":null};');
     expect(script).not.toContain("</script>");
     expect(read(site, "scene.js")).toContain("window.NIGHTSHIFT_SCENE = ");
+  });
+
+  it("writes William's face for the night as a PNG the card can use", () => {
+    const site = siteDir();
+    writeSiteData({ runsDir: runsDir({ "2026-12-22": night({ summary: { verdict: "A bad night." } }) }), siteDir: site });
+    const png = readFileSync(join(site, "assets", "william-card.png"));
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([256, 256]);
+    writeSiteData({ runsDir: runsDir({ "2026-12-23": night() }), siteDir: site });
+    expect(readFileSync(join(site, "assets", "william-card.png")).equals(png)).toBe(false);
   });
 
   it("copies the plain files, and removes an older night's copy", () => {

@@ -23,6 +23,7 @@
     "site": "npm run build && node dist/site.js"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^22.20.8",
     "@vitest/coverage-v8": "^5.1.2",
     "happy-dom": "^21.0.4",

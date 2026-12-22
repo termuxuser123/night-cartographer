@@ -8,6 +8,7 @@ import { onboardingMarkdown } from "../map/onboarding.js";
 import { pidFilePath } from "../tirion/process-group.js";
 import { TIRION_DEFAULTS, buildTirionArgs, decideTirionOutcome } from "../tirion/result.js";
 import type { TirionRunner } from "../tirion/runner.js";
+import { discordCard, discordPayload, type DiscordEmbed } from "./card.js";
 import { nightFacts, type NightFacts } from "./facts.js";
 import { readHumanActions } from "./human-actions.js";
 import { toMorningReportJson, type MorningReportJson } from "./json.js";
@@ -18,19 +19,8 @@ export const reportPath = (dataDir: string, date: string, outDir = reportsDir(da
 export const reportJsonPath = (dataDir: string, date: string, outDir = reportsDir(dataDir)): string => join(outDir, `morning-${date}.json`);
 export const onboardingPath = (dataDir: string, outDir = reportsDir(dataDir)): string => join(outDir, "onboarding.md");
 
-/** Discord refuses messages longer than this. */
-export const DISCORD_LIMIT = 2000;
 /** Default HTTP timeout for Discord webhook posts. */
 export const DEFAULT_DISCORD_TIMEOUT_MS = 15_000;
-
-/** The main report cut to fit one Discord message, saying so when it had to cut. */
-export function discordMessage(main: string, file: string): string {
-  if (main.length <= DISCORD_LIMIT) return main;
-  const note = `\n…(cut to fit Discord; the full report is in ${file})`;
-  const room = DISCORD_LIMIT - note.length;
-  const cut = main.lastIndexOf("\n", room);
-  return `${main.slice(0, cut > 0 ? cut : room)}${note}`;
-}
 
 export type PostFetch = (
   url: string,
@@ -44,10 +34,10 @@ export type PostFetch = (
 
 const realFetch: PostFetch = (url, init) => fetch(url, init);
 
-/** Posts to a Discord webhook with an AbortSignal timeout. Errors name the status only: the URL is a secret and never shown. */
+/** Posts the card to a Discord webhook with an AbortSignal timeout. Errors name the status only: the URL is a secret and never shown. */
 export async function postToDiscord(
   webhookUrl: string,
-  content: string,
+  card: DiscordEmbed,
   fetchImpl: PostFetch = realFetch,
   timeoutMs: number = DEFAULT_DISCORD_TIMEOUT_MS,
 ): Promise<void> {
@@ -56,7 +46,7 @@ export async function postToDiscord(
     response = await fetchImpl(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify(discordPayload(card)),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
@@ -151,6 +141,8 @@ export interface GenerateOptions {
   readonly humanActionsPath?: string;
   readonly opener?: (facts: NightFacts) => Promise<string | undefined>;
   readonly discordWebhookUrl?: string;
+  /** `report.site_url`: the card links to the page and shows William's face from there. */
+  readonly siteUrl?: string;
   readonly discordFetch?: PostFetch;
   readonly log?: (message: string) => void;
 }
@@ -170,7 +162,7 @@ function checkLogChain(path: string): LogChain {
   return { ok, lines, problems };
 }
 
-/** Reads the stored run log, writes the morning report (markdown + JSON), and posts its main part to Discord when configured. */
+/** Reads the stored run log, writes the morning report (markdown + JSON), and posts the card built from that JSON to Discord when configured. */
 export async function generateReport(options: GenerateOptions): Promise<GeneratedReport> {
   const log = options.log ?? (() => undefined);
   const logFile = runLogPath(options.dataDir);
@@ -201,7 +193,7 @@ export async function generateReport(options: GenerateOptions): Promise<Generate
   let posted = false;
   if (options.discordWebhookUrl) {
     try {
-      await postToDiscord(options.discordWebhookUrl, discordMessage(report.main, path), options.discordFetch);
+      await postToDiscord(options.discordWebhookUrl, discordCard(json, options.siteUrl === undefined ? {} : { siteUrl: options.siteUrl }), options.discordFetch);
       posted = true;
       log("morning report posted to Discord");
     } catch (error) {

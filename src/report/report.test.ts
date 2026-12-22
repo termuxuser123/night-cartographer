@@ -6,9 +6,10 @@ import { readRunLog, type RunLogLine } from "../gatekeeper/run-log.js";
 import { runLogPath } from "../gatekeeper/sonar-fix.js";
 import { tempDir } from "../test-helpers.js";
 import type { TirionRunner } from "../tirion/runner.js";
+import { discordCard, type DiscordEmbed } from "./card.js";
 import { parseReportArgs, runReport } from "./cli.js";
 import { nightFacts, parseFixJobId, selectNight } from "./facts.js";
-import { DISCORD_LIMIT, aiOpener, cleanOpener, discordMessage, generateReport, onboardingPath, openerFacts, postToDiscord, reportJsonPath, reportPath, type PostFetch } from "./generate.js";
+import { aiOpener, cleanOpener, generateReport, onboardingPath, openerFacts, postToDiscord, reportJsonPath, reportPath, type PostFetch } from "./generate.js";
 import { MORNING_REPORT_SCHEMA } from "./json.js";
 import { MAX_LIST, checkTimeZone, formatDuration, renderReport } from "./render.js";
 
@@ -386,14 +387,28 @@ describe("Discord", () => {
     return { sent, fetch };
   };
 
-  it("posts the main report (not the details) when a webhook is set", async () => {
+  const CARD: DiscordEmbed = { title: "t", color: 1, description: "d", fields: [], footer: { text: "f" } };
+  const SITE = "https://site.test/night/";
+
+  it("posts one card built from the JSON it just wrote, and nothing else, when a webhook is set", async () => {
     const { sent, fetch } = capture();
     const messages: string[] = [];
-    const r = await report("good", { discordWebhookUrl: "https://discord.test/hook/secret", discordFetch: fetch, log: (m) => void messages.push(m) });
+    const r = await report("good", { discordWebhookUrl: "https://discord.test/hook/secret", siteUrl: SITE, discordFetch: fetch, log: (m) => void messages.push(m) });
     expect(r.posted).toBe(true);
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({ content: r.main, allowed_mentions: { parse: [] } });
+    const body = JSON.parse(sent[0]?.body ?? "{}") as { content: string; embeds: DiscordEmbed[]; allowed_mentions: unknown };
+    expect(body).toEqual({ content: "", embeds: [discordCard(JSON.parse(readFileSync(r.jsonPath, "utf8")) as typeof r.json, { siteUrl: SITE })], allowed_mentions: { parse: [] } });
+    expect(body.embeds[0]?.url).toBe(SITE);
     expect(messages.join("\n")).not.toContain("secret");
+  });
+
+  it("posts a card without a link or thumbnail when no site URL is configured", async () => {
+    const { sent, fetch } = capture();
+    await report("good", { discordWebhookUrl: "https://discord.test/hook/secret", discordFetch: fetch });
+    const [card] = (JSON.parse(sent[0]?.body ?? "{}") as { embeds: DiscordEmbed[] }).embeds;
+    expect(card).toBeDefined();
+    expect(card).not.toHaveProperty("url");
+    expect(card).not.toHaveProperty("thumbnail");
   });
 
   it("logs a failed post by status only, never the URL, and still writes the file", async () => {
@@ -406,7 +421,7 @@ describe("Discord", () => {
     expect(r.posted).toBe(false);
     expect(existsSync(r.path)).toBe(true);
     expect(messages).toContain("discord post failed: the webhook answered 401");
-    await expect(postToDiscord("https://discord.test/hook/secret", "x", () => Promise.reject(new Error("https://discord.test/hook/secret unreachable")))).rejects.toThrow(
+    await expect(postToDiscord("https://discord.test/hook/secret", CARD, () => Promise.reject(new Error("https://discord.test/hook/secret unreachable")))).rejects.toThrow(
       /^discord post failed: the webhook could not be reached$/,
     );
   });
@@ -415,7 +430,7 @@ describe("Discord", () => {
     let sawSignal = false;
     await postToDiscord(
       "https://discord.test/hook/secret",
-      "hi",
+      CARD,
       async (_url, init) => {
         sawSignal = init.signal instanceof AbortSignal;
         return { ok: true, status: 204 };
@@ -424,18 +439,9 @@ describe("Discord", () => {
     );
     expect(sawSignal).toBe(true);
     const timeoutError = Object.assign(new Error("The operation was aborted due to timeout: https://discord.test/hook/secret"), { name: "TimeoutError" });
-    await expect(postToDiscord("https://discord.test/hook/secret", "x", () => Promise.reject(timeoutError), 250)).rejects.toThrow(
+    await expect(postToDiscord("https://discord.test/hook/secret", CARD, () => Promise.reject(timeoutError), 250)).rejects.toThrow(
       /^discord post failed: timed out after 250 ms$/,
     );
-  });
-
-  it("cuts a long report to one Discord message at a line break, and says where the rest is", () => {
-    const long = Array.from({ length: 200 }, (_, i) => `- line ${i}`).join("\n");
-    const message = discordMessage(long, "/d/reports/morning.md");
-    expect(message.length).toBeLessThanOrEqual(DISCORD_LIMIT);
-    expect(message.endsWith("…(cut to fit Discord; the full report is in /d/reports/morning.md)")).toBe(true);
-    expect(discordMessage("short", "f")).toBe("short");
-    expect(discordMessage("x".repeat(3000), "f").length).toBeLessThanOrEqual(DISCORD_LIMIT);
   });
 });
 

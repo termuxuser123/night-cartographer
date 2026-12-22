@@ -100,3 +100,8 @@ sonar_fix:
 budget:
   max_tirion_runs_per_night: 80
   max_fallback_runs_per_night: 10
+
+# The morning report's Discord card. site_url is where the handover page is published; without it the card has
+# no link and no thumbnail, and still posts.
+report:
+  site_url: https://termuxuser123.github.io/night-cartographer/

@@ -60,6 +60,7 @@ export async function runReport(args: ReportArgs, log: (message: string) => void
     ...(args.night === undefined ? {} : { night: args.night }),
     ...(args.outDir === undefined ? {} : { outDir: args.outDir }),
     ...(webhook ? { discordWebhookUrl: webhook } : {}),
+    ...(config.report.siteUrl === undefined ? {} : { siteUrl: config.report.siteUrl }),
     ...(boundaries.discordFetch === undefined ? {} : { discordFetch: boundaries.discordFetch }),
     ...(args.aiOpener
       ? {

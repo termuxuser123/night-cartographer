@@ -52,6 +52,7 @@ const SAMPLE_CONFIG: NightshiftConfig = {
   ],
   sonarFix: { topIssues: 25, maxRepairRounds: 2 },
   budget: { maxTirionRunsPerNight: 80, maxFallbackRunsPerNight: 10 },
+  report: {},
 };
 
 const PROVIDERS_JSON = JSON.stringify({
