@@ -11,6 +11,7 @@ import {
   limitWait,
   limitedSince,
   processNextJob,
+  stallMessage,
   type JobHandler,
   type ProcessDeps,
 } from "./process.js";
@@ -123,6 +124,46 @@ describe("processNextJob heartbeat", () => {
     const outcome = await processNextJob(deps);
     expect(outcome.kind).toBe("failed");
     expect(outcome.kind === "failed" && outcome.error).toContain("lease lost");
+  });
+});
+
+describe("processNextJob stall logging", () => {
+  it("logs a job with no step progress for the stall window once, naming its step", async () => {
+    let now = 1_000;
+    let tick: (() => void) | undefined;
+    const queue = openJobQueue({ now: () => now, leaseVisibilityMs: 10_000_000 });
+    const messages: string[] = [];
+    const quiet: JobHandler = () => [
+      {
+        stepId: "gate",
+        run: () => {
+          now += 500;
+          tick?.();
+          now += 600; // 1.1 s of silence against a 1 s window
+          tick?.();
+          now += 600;
+          tick?.(); // still the same stall: not logged again
+          return "ok";
+        },
+        compensate: () => undefined,
+      },
+    ];
+    submitJob(queue, job("quiet"));
+    const deps: ProcessDeps = {
+      queue,
+      journal: new InMemoryOmegaDurableTaskJournalStore(),
+      handlers: { quiet },
+      workerId: "w",
+      heartbeatMs: 30,
+      now: () => now,
+      stallAfterMs: 1_000,
+      timers: { setInterval: (cb) => void (tick = cb), clearInterval: () => undefined },
+      log: (m) => void messages.push(m),
+    };
+    expect((await processNextJob(deps)).kind).toBe("done");
+    expect(messages.filter((m) => m.includes("stalled"))).toEqual([stallMessage("job-1", 1_000, "gate")]);
+    expect(stallMessage("job-1", 1_000, "gate")).toBe("job job-1 stalled: no progress since 1970-01-01T00:00:01.000Z (step gate)");
+    expect(stallMessage("j", 0, undefined)).toBe("j stalled: no progress since 1970-01-01T00:00:00.000Z (step none)".replace("j stalled", "job j stalled"));
   });
 });
 

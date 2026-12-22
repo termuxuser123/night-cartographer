@@ -29,6 +29,13 @@ const realTimers: HeartbeatTimers = {
   clearInterval: (handle) => clearInterval(handle as NodeJS.Timeout),
 };
 
+/** Reports a job whose steps have made no progress for `afterMs`; checked on each heartbeat tick. */
+export interface StallWatch {
+  readonly afterMs: number;
+  /** Called once per stall: again only after `recordProgress` has cleared it. */
+  readonly onStall: (since: number, step: string | undefined) => void;
+}
+
 /** Renews a lease every `intervalMs` until stopped, while tracking step progress separately from liveness. */
 export function startHeartbeat(
   queue: WorkQueue,
@@ -37,10 +44,17 @@ export function startHeartbeat(
   log?: (message: string) => void,
   timers: HeartbeatTimers = realTimers,
   now: () => number = Date.now,
+  stall?: StallWatch,
 ): Heartbeat {
   let lostReason: string | undefined;
   let lastProgressAt = now();
   let currentStep: string | undefined;
+  let reportedStallAt: number | undefined;
+  const checkStall = (at: number) => {
+    if (stall === undefined || reportedStallAt === lastProgressAt || at - lastProgressAt < stall.afterMs) return;
+    reportedStallAt = lastProgressAt;
+    stall.onStall(lastProgressAt, currentStep);
+  };
   const handle = timers.setInterval(() => {
     try {
       queue.renewLease(leaseId);
@@ -48,7 +62,9 @@ export function startHeartbeat(
       lostReason = error instanceof Error ? error.message : String(error);
       log?.(`lease ${leaseId} lost: ${lostReason}`);
       timers.clearInterval(handle);
+      return;
     }
+    checkStall(now());
   }, intervalMs);
   return {
     stop: () => timers.clearInterval(handle),

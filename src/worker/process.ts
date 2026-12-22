@@ -40,6 +40,13 @@ export interface FallbackBudgetView {
   max: number;
 }
 
+export const DEFAULT_STALL_AFTER_MS = 30 * 60_000;
+
+/** The log line for a job that has made no step progress since `since`. */
+export function stallMessage(jobId: string, since: number, step: string | undefined): string {
+  return `job ${jobId} stalled: no progress since ${new Date(since).toISOString()} (step ${step ?? "none"})`;
+}
+
 export interface ProcessDeps {
   readonly queue: WorkQueue;
   readonly journal: OmegaDurableTaskJournalStore;
@@ -50,6 +57,8 @@ export interface ProcessDeps {
   readonly heartbeatMs?: number;
   readonly timers?: HeartbeatTimers;
   readonly now?: () => number;
+  /** A running job with no step progress for this long is logged as stalled, once per stall. Defaults to 30 minutes. */
+  readonly stallAfterMs?: number;
   /** A limited job never waits past `limitedSince + maxLimitWaitMs`, so its fallback starts on time. */
   readonly maxLimitWaitMs?: number;
   /** When exhausted, limited jobs stop falling back and wait for the primary limit to reset. */
@@ -151,6 +160,7 @@ export async function processNextJob(deps: ProcessDeps): Promise<ProcessOutcome>
     deps.log,
     deps.timers,
     now,
+    { afterMs: deps.stallAfterMs ?? DEFAULT_STALL_AFTER_MS, onStall: (since, step) => deps.log?.(stallMessage(jobId, since, step)) },
   );
   const fail = (error: string): ProcessOutcome => {
     try {
