@@ -22,7 +22,8 @@ import { topIssues } from "../sonar/top-issues.js";
 import type { SonarIssue } from "../sonar/types.js";
 import { killRecordedGroup, pidFilePath } from "../tirion/process-group.js";
 import type { TirionRunner } from "../tirion/runner.js";
-import { tirionStep } from "../tirion/step.js";
+import type { ProviderPause } from "../tirion/provider-pause.js";
+import { TirionProviderFailed, tirionStep } from "../tirion/step.js";
 import type { Hold, JobContext } from "../worker/process.js";
 import { GATE_WAIT_REASON_PREFIX } from "../worker/process.js";
 import { nextNightStart, type TirionBudget } from "./budget.js";
@@ -111,6 +112,8 @@ export interface GatekeeperDeps {
   readonly nightEnd?: { readonly deadline: number; readonly resumeAt: number };
   readonly tirionBin?: string;
   readonly tirionRunner?: TirionRunner;
+  /** Pauses new Tirion runs after provider failures in a row; gate checks go on. */
+  readonly pause?: ProviderPause;
   readonly gatePoll?: PrGateOptions;
   readonly testTimeoutMs?: number;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -344,6 +347,9 @@ export function sonarFixSteps(job: Job, context: JobContext, deps: GatekeeperDep
       if (deps.nightEnd !== undefined && context.now >= deps.nightEnd.deadline) {
         throw new StepParked(`${NIGHT_OVER_REASON}; ${stepId} not started`, deps.nightEnd.resumeAt, NIGHT_OVER_REASON, false);
       }
+      // Before the budget: a paused job uses none.
+      const paused = deps.pause?.hold(now());
+      if (paused !== undefined) throw paused;
       mkdirSync(stateDir, { recursive: true });
       // The round's starting commit, kept across restarts so compensation can return to it.
       const baseFile = stateFile(idempotencyKey, "base");
@@ -401,12 +407,24 @@ export function sonarFixSteps(job: Job, context: JobContext, deps: GatekeeperDep
         onSession: (session) => void (omegaSession = session),
         log,
         now,
+        jobKey: job.step_id,
+        ...(deps.pause === undefined ? {} : { pause: deps.pause }),
         ...(typeof sessionId === "string" ? { resumeSessionId: sessionId } : {}),
         ...(deps.tirionBin === undefined ? {} : { bin: deps.tirionBin }),
         ...(deps.tirionRunner === undefined ? {} : { runner: deps.tirionRunner }),
         ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       });
-      const result = obj(await tirion.run({ stepId, idempotencyKey, priorResults }));
+      let result: JsonObject;
+      try {
+        result = obj(await tirion.run({ stepId, idempotencyKey, priorResults }));
+      } catch (error) {
+        if (error instanceof TirionProviderFailed) {
+          // That run was counted; the next try is a new run and counts again.
+          rmSync(budgetFile, { force: true });
+          rmSync(fallbackBudgetFile, { force: true });
+        }
+        throw error;
+      }
       const reply = parseNeedsHuman(typeof result["final_text"] === "string" ? result["final_text"] : undefined);
       if (reply.kind === "asked") {
         // Nothing is committed: whatever it may have touched is never pushed.

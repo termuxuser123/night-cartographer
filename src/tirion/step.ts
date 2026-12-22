@@ -1,6 +1,9 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { sleep as realSleep } from "../jobs/echo-steps.js";
 import { StepParked, type SagaStep } from "../saga/saga.js";
 import { killRecordedGroup, pidFilePath } from "./process-group.js";
+import { MAX_PROVIDER_FAILURES_PER_JOB, type ProviderPause } from "./provider-pause.js";
 import {
   TIRION_DEFAULTS,
   buildTirionArgs,
@@ -45,6 +48,10 @@ export interface TirionStepOptions {
   readonly env?: Readonly<Record<string, string>>;
   /** Called with each run's Omega session id, when it has one. */
   readonly onSession?: (omegaSessionId: string) => void;
+  /** The pause shared by all Tirion runs after provider failures in a row. */
+  readonly pause?: ProviderPause;
+  /** What a job's provider failures are counted under. Default: the step's idempotency key. */
+  readonly jobKey?: string;
 }
 
 export const DEFAULT_LIMIT_WAIT_MS = 15 * 60_000;
@@ -67,6 +74,38 @@ export class TirionLimited extends StepParked {
     );
     this.name = "TirionLimited";
   }
+}
+
+/** The hold reason of a job sent back to the queue after a provider failure; the same for every such job. */
+export const PROVIDER_REQUEUE_REASON = "the provider stopped before it answered; back in the queue";
+
+/**
+ * A Tirion run the provider stopped before it answered. The job goes back in the queue (not a limit),
+ * but the run was real and lost: the run log records it as a failed step with `runError`.
+ */
+export class TirionProviderFailed extends StepParked {
+  constructor(
+    readonly stepId: string,
+    /** The real error, as a failed step records it. */
+    readonly runError: string,
+    resumeAt: number,
+  ) {
+    super(PROVIDER_REQUEUE_REASON, resumeAt, "provider failure", false);
+    this.name = "TirionProviderFailed";
+  }
+}
+
+const providerFailuresFile = (stateDir: string, jobKey: string): string =>
+  join(stateDir, `${jobKey.replace(/[^A-Za-z0-9._-]/g, "_")}.provider-failures`);
+
+/** Adds one to a job's persisted provider-failure count and returns the new count. */
+export function countProviderFailure(stateDir: string, jobKey: string): number {
+  const file = providerFailuresFile(stateDir, jobKey);
+  const before = existsSync(file) ? Number.parseInt(readFileSync(file, "utf8"), 10) : 0;
+  const count = (Number.isInteger(before) ? before : 0) + 1;
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(file, String(count));
+  return count;
 }
 
 /**
@@ -94,6 +133,8 @@ export function tirionStep(options: TirionStepOptions): SagaStep {
         ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
         ...(options.mode === undefined ? {} : { mode: options.mode }),
       });
+      const paused = options.pause?.hold(now());
+      if (paused !== undefined) throw paused;
       const runner = options.runner ?? defaultTirionRunner();
       const timeoutSec = options.timeoutSec ?? TIRION_DEFAULTS.timeoutSec;
       for (let attempt = 1; ; attempt++) {
@@ -110,7 +151,18 @@ export function tirionStep(options: TirionStepOptions): SagaStep {
         if (run.omegaSessionId !== undefined) options.onSession?.(run.omegaSessionId);
         const at = now();
         const decision = decideTirionOutcome(run, at);
-        if (decision.kind === "succeeded") return toStepResult(decision.result, attempt);
+        if (decision.kind === "succeeded") {
+          options.pause?.answered(at);
+          return toStepResult(decision.result, attempt);
+        }
+        if (decision.kind === "provider-failed") {
+          options.pause?.failed(decision.reason, at);
+          const failures = countProviderFailure(options.stateDir, options.jobKey ?? idempotencyKey);
+          const error = `${options.stepId}: ${decision.reason} (provider failure ${failures} of ${MAX_PROVIDER_FAILURES_PER_JOB} for this job)`;
+          if (failures >= MAX_PROVIDER_FAILURES_PER_JOB) throw new Error(error);
+          resetWorktree(options.worktree);
+          throw new TirionProviderFailed(options.stepId, error, options.pause?.until(at) ?? at);
+        }
         if (decision.kind === "limited") {
           const resumeAt = decision.resetAt ?? at + (options.defaultLimitWaitMs ?? DEFAULT_LIMIT_WAIT_MS);
           const model = `${options.providerProfile ?? TIRION_DEFAULTS.providerProfile}/${options.baseModel ?? TIRION_DEFAULTS.baseModel}`;

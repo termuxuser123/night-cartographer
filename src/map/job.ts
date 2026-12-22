@@ -10,7 +10,8 @@ import type { Job } from "../jobs/job.js";
 import { StepParked, type SagaStep, type StepContext } from "../saga/saga.js";
 import { trimTrailingSlashes } from "../sonar/strings.js";
 import type { TirionRunner } from "../tirion/runner.js";
-import { TirionLimited, tirionStep } from "../tirion/step.js";
+import type { ProviderPause } from "../tirion/provider-pause.js";
+import { TirionLimited, TirionProviderFailed, tirionStep } from "../tirion/step.js";
 import { isFixJob, selectNight } from "../report/facts.js";
 import { PLAIN_PROPERTIES, checkPlain, citationProblem, isConflict, judge, parseClaims, parseConflicts, parseVerdicts, type CheckedClaim, type Claim, type ConflictAnswer, type Verdict } from "./claims.js";
 import { conflictPairs } from "./crosscheck.js";
@@ -82,6 +83,8 @@ export interface MapDeps {
   readonly githubToken: () => string | undefined;
   readonly tirionBin?: string;
   readonly tirionRunner?: TirionRunner;
+  /** Pauses new Tirion runs after provider failures in a row. */
+  readonly pause?: ProviderPause;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly now?: () => number;
   readonly log?: (message: string) => void;
@@ -100,6 +103,8 @@ async function restore(worktree: string, ref: string): Promise<void> {
  * error stays, with a note when the run also changed the worktree.
  */
 function askFailure(error: unknown, run: { stepId: string; agent: string; model: string; changed: boolean }): unknown {
+  // the step reset the worktree before it sent the job back to the queue
+  if (error instanceof TirionProviderFailed) return error;
   if (error instanceof TirionLimited) {
     return Object.assign(
       new StepParked(`${run.stepId}: usage limit on ${run.model}: ${error.reason}`, error.resumeAt, "usage limit; no paid fallback for map jobs", false),
@@ -131,6 +136,9 @@ export function mapJobSteps(job: Job, deps: MapDeps): SagaStep[] {
 
   /** One read-only Tirion run; returns its final text. */
   const ask = async (agent: "mapper" | "verifier", prompt: string, context: StepContext): Promise<string | null> => {
+    // Before the budget: a paused job uses none.
+    const paused = deps.pause?.hold(now());
+    if (paused !== undefined) throw paused;
     const budget = deps.budget(repo);
     mkdirSync(stateDir, { recursive: true });
     // Taken once per step, even if it waits on a limit or is re-run after a restart.
@@ -157,6 +165,8 @@ export function mapJobSteps(job: Job, deps: MapDeps): SagaStep[] {
       defaultLimitWaitMs: deps.config.limits.defaultWaitMs,
       now,
       log,
+      jobKey: job.step_id,
+      ...(deps.pause === undefined ? {} : { pause: deps.pause }),
       ...(deps.tirionBin === undefined ? {} : { bin: deps.tirionBin }),
       ...(deps.tirionRunner === undefined ? {} : { runner: deps.tirionRunner }),
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
@@ -169,6 +179,8 @@ export function mapJobSteps(job: Job, deps: MapDeps): SagaStep[] {
       result = await step.run(context);
     } catch (error) {
       failure = { error };
+      // That run was counted; the next try is a new run and counts again.
+      if (error instanceof TirionProviderFailed) rmSync(taken, { force: true });
     }
     const changed = (await snapshot(worktree)) !== before;
     if (changed) {

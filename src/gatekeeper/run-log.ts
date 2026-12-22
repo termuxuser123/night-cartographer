@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { JsonObject, JsonValue } from "@future-agi/omega-core";
 import { StepParked, type SagaStep } from "../saga/saga.js";
+import { TirionProviderFailed } from "../tirion/step.js";
 
 /** Prev-hash value carried by the very first line of a hash-chained run log. */
 export const GENESIS_HASH = "0".repeat(64);
@@ -286,9 +287,11 @@ const errorModel = (error: unknown): string | null => {
 /** The run-log event for one finished (or interrupted) step. The session and PR carry over from earlier steps. */
 export function runLogEvent(record: StepRecord): RunLogEvent {
   const { result, prior, error } = record;
+  // A provider failure sends the job back to the queue, but the run itself was lost: it stays a failure.
+  const lost = error instanceof TirionProviderFailed;
   const outcome =
     error !== undefined
-      ? error instanceof StepParked
+      ? error instanceof StepParked && !lost
         ? "parked"
         : "failed"
       : field(result, "skipped") === true
@@ -308,7 +311,7 @@ export function runLogEvent(record: StepRecord): RunLogEvent {
     gateStatus: str(field(result, "gate_status")),
     ...(record.stepIndex === undefined ? {} : { stepIndex: record.stepIndex, stepCount: record.stepCount ?? record.stepIndex }),
     ...(data === undefined ? {} : { data }),
-    ...(error === undefined ? {} : { error: error instanceof Error ? error.message : String(error) }),
+    ...(error === undefined ? {} : { error: lost ? error.runError : error instanceof Error ? error.message : String(error) }),
   };
 }
 

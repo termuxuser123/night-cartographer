@@ -2,6 +2,7 @@ import type { JsonObject } from "@future-agi/omega-core";
 import { describeModel, modelFor, type ModelChoice, type NightshiftConfig } from "../config/nightshift.js";
 import type { TirionBudget } from "../gatekeeper/budget.js";
 import type { SagaStep } from "../saga/saga.js";
+import type { ProviderPause } from "../tirion/provider-pause.js";
 import { tirionStep } from "../tirion/step.js";
 import type { JobContext } from "../worker/process.js";
 import type { Job } from "./job.js";
@@ -59,6 +60,8 @@ export interface TirionJobOptions {
   /** Where running steps record their process group (outside any worktree). */
   readonly stateDir: string;
   readonly fallbackBudget?: TirionBudget;
+  /** Pauses new Tirion runs after provider failures in a row. */
+  readonly pause?: ProviderPause;
   readonly bin?: string;
   readonly log?: (message: string) => void;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -84,7 +87,9 @@ export function tirionJob(job: Job, context: JobContext, options: TirionJobOptio
         `running ${payload.agent} on fallback model ${describeModel(choice)} instead of ${describeModel(modelFor(options.config, payload.agent))}`,
     );
   }
+  const shared = { jobKey: job.step_id, ...(options.pause === undefined ? {} : { pause: options.pause }) };
   const inner = tirionStep({
+    ...shared,
     stepId: payload.agent,
     worktree: payload.worktree,
     promptFile: payload.promptFile,
@@ -104,6 +109,9 @@ export function tirionJob(job: Job, context: JobContext, options: TirionJobOptio
     {
       ...inner,
       run: async (stepContext) => {
+        // Before the fallback budget: a paused job uses none.
+        const paused = options.pause?.hold((options.now ?? Date.now)());
+        if (paused !== undefined) throw paused;
         const taken = await fallbackBudget.take(`${job.step_id} ${payload.agent}`);
         if (!taken) {
           options.log?.(
@@ -111,6 +119,7 @@ export function tirionJob(job: Job, context: JobContext, options: TirionJobOptio
           );
           const configured = modelFor(options.config, payload.agent);
           return tirionStep({
+            ...shared,
             stepId: payload.agent,
             worktree: payload.worktree,
             promptFile: payload.promptFile,
