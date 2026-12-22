@@ -7,6 +7,7 @@ import { runLogPath } from "../gatekeeper/sonar-fix.js";
 import { openJobQueue } from "../jobs/queue.js";
 import { journalPath, queuePath } from "../paths.js";
 import { durableRunsPath } from "../worker/durable.js";
+import { RUNS_EXPORT_FILE, RUNS_EXPORT_SCHEMA, sha256Hex } from "./runs-export.js";
 
 export interface StoreCheckResult {
   readonly store: string;
@@ -92,7 +93,63 @@ function resolveTracePath(dataDir: string, runStorePath: string): string {
   return local;
 }
 
-async function checkDurableRuns(storePath: string, expectedRunIds: readonly string[]): Promise<StoreCheckResult> {
+const DURABLE_RUNS = "omega-durable-runs";
+/** Omega does not export its `StoreKeyError`, so match its name and code. */
+function isStoreKeyMismatch(error: unknown): error is Error {
+  return error instanceof Error && error.name === "StoreKeyError" && (error as { code?: unknown }).code === "OMEGA_STORE_KEY_MISMATCH";
+}
+const isHex64 = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
+/**
+ * The store is encrypted with a key this machine does not have. Checks the plain export beside it
+ * against the encrypted file's SHA-256 and the hash-chained run log; any mismatch fails.
+ */
+export function checkRunsExport(
+  storePath: string,
+  logStatuses: ReadonlyMap<string, string>,
+  expectedRunIds: readonly string[],
+  keyProblem: string,
+): StoreCheckResult {
+  const exportPath = join(dirname(storePath), RUNS_EXPORT_FILE);
+  const fail = (why: string): StoreCheckResult => ({ store: DURABLE_RUNS, path: storePath, ok: false, detail: `${keyProblem} — plain export not usable: ${why}` });
+  if (!existsSync(exportPath)) return fail(`no ${RUNS_EXPORT_FILE} beside the store`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(exportPath, "utf8"));
+  } catch {
+    return fail(`${exportPath} is not valid JSON`);
+  }
+  if (!isPlainRecord(parsed) || parsed["schema"] !== RUNS_EXPORT_SCHEMA) return fail(`schema is not ${RUNS_EXPORT_SCHEMA}`);
+  const runs = parsed["runs"];
+  if (!Array.isArray(runs) || runs.length === 0) return fail("export has 0 runs");
+  const exported = new Map<string, string>();
+  for (const run of runs as unknown[]) {
+    if (!isPlainRecord(run) || typeof run["id"] !== "string" || typeof run["status"] !== "string") return fail("export has a run without a string id and status");
+    exported.set(run["id"], run["status"]);
+  }
+  if (!isHex64(parsed["storeSha256"])) return fail("storeSha256 is missing or malformed");
+  const actual = sha256Hex(readFileSync(storePath));
+  if (parsed["storeSha256"] !== actual) return fail("storeSha256 does not match the encrypted store file (store or export was changed)");
+  const missing = expectedRunIds.filter((id) => !exported.has(id));
+  if (missing.length > 0) return fail(`run-log references durable run(s) missing from the export: ${missing.join(", ")}`);
+  for (const [id, status] of exported) {
+    const logged = logStatuses.get(id);
+    if (logged === undefined) return fail(`exported run ${id} has no durable-run line in the run log`);
+    if (logged !== status) return fail(`exported run ${id} is "${status}" but the run log says "${logged}"`);
+  }
+  return {
+    store: DURABLE_RUNS,
+    path: storePath,
+    ok: true,
+    detail: `${exported.size} durable run(s) checked from the plain export, matched to the run log (store is encrypted)`,
+  };
+}
+
+async function checkDurableRuns(
+  storePath: string,
+  expectedRunIds: readonly string[],
+  logStatuses: ReadonlyMap<string, string> = new Map(),
+): Promise<StoreCheckResult> {
   if (!existsSync(storePath)) {
     return { store: "omega-durable-runs", path: storePath, ok: false, detail: `missing store: ${storePath}` };
   }
@@ -114,6 +171,10 @@ async function checkDurableRuns(storePath: string, expectedRunIds: readonly stri
     }
     return { store: "omega-durable-runs", path: storePath, ok: true, detail: `${runs.length} durable run(s) verified` };
   } catch (error) {
+    // Only a missing/wrong store key may use the export. A corrupt store or any other error fails.
+    if (isStoreKeyMismatch(error)) {
+      return checkRunsExport(storePath, logStatuses, expectedRunIds, error.message);
+    }
     return {
       store: "omega-durable-runs",
       path: storePath,
@@ -215,7 +276,7 @@ export async function verifyNightStores(options: VerifyLogOptions): Promise<Veri
   const storePath = resolveDurableRunStorePath(options.dataDir, options.runStorePath);
   const checks: StoreCheckResult[] = [
     logCheck,
-    await checkDurableRuns(storePath, chain.durableRunIds),
+    await checkDurableRuns(storePath, chain.durableRunIds, chain.durableRunStatuses),
     checkWorkQueue(queuePath(options.dataDir)),
     await checkSagaJournal(journalPath(options.dataDir)),
     checkOmegaTrace(resolveTracePath(options.dataDir, storePath)),

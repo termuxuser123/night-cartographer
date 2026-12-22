@@ -3,6 +3,7 @@ import { parseReportArgs, runReport, type ReportArgs } from "../report/cli.js";
 import type { GeneratedReport } from "../report/generate.js";
 import { parsePostReportArgs, runPostReport, type PostReportArgs, type PostReportResult } from "../report/post.js";
 import { parseSmokeArgs, runSmoke, type SmokeArgs } from "../tirion/smoke.js";
+import { parseExportRunsArgs, runExportRuns, type ExportRunsArgs } from "../verify/runs-export.js";
 import { parseRunCheckArgs, runCheck, type RunCheckArgs } from "../verify/run-check.js";
 import { parseVerifyLogArgs, verifyNightStores, type VerifyLogOptions, type VerifyLogResult } from "../verify/verify-log.js";
 import { parseWorkerArgs, type WorkerArgs } from "../worker/args.js";
@@ -17,6 +18,7 @@ export const CLI_USAGE = [
   "  report       Generate the morning report (markdown + JSON)",
   "  post-report  Post an existing morning-<date>.json to Discord as a card (--report FILE [--note TEXT] [--dry-run])",
   "  verify-log   Verify hash-chained run log (>= 6h) and all Omega/nightshift stores",
+  "  export-runs  Write a plain, allowlisted JSON export of an encrypted Omega run store (--run-store FILE --out FILE)",
   "  check-run    Check a demo/limited job run",
   "  tirion-smoke Run one journaled Tirion smoke step",
 ].join("\n");
@@ -30,6 +32,7 @@ export interface CliDeps {
   readonly runReport?: (args: ReportArgs, log: (m: string) => void) => Promise<Pick<GeneratedReport, "main">>;
   readonly runPostReport?: (args: PostReportArgs, log: (m: string) => void) => Promise<PostReportResult>;
   readonly verifyNightStores?: (options: VerifyLogOptions) => Promise<VerifyLogResult>;
+  readonly runExportRuns?: (args: ExportRunsArgs) => Promise<{ readonly ok: boolean; readonly report: string }>;
   readonly runCheck?: (args: RunCheckArgs) => { readonly ok: boolean; readonly report: string };
   readonly runSmoke?: (args: SmokeArgs) => Promise<{ readonly ok: boolean; readonly report: string }>;
 }
@@ -93,6 +96,11 @@ export async function dispatchCli(argv: readonly string[], deps: CliDeps = {}): 
     }
     case "verify-log":
       return runVerifyLogCli(rest, deps);
+    case "export-runs": {
+      const { ok, report } = await (deps.runExportRuns ?? runExportRuns)(parseExportRunsArgs(rest));
+      (ok ? out : err)(report);
+      return ok ? 0 : 1;
+    }
     case "check-run": {
       const { ok, report } = (deps.runCheck ?? runCheck)(parseRunCheckArgs(rest));
       out(report);
