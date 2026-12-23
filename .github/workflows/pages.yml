@@ -28,8 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Pinned to the night the demo video shows; remove the date to follow the newest run.
       - name: Build the handover page
-        run: npm run site
+        run: npm run site -- --date 2026-12-22
 
       - uses: actions/configure-pages@v6
 

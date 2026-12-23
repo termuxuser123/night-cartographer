@@ -88,13 +88,14 @@ describe("the site's data", () => {
 });
 
 describe("the committed site", () => {
-  it("is what `npm run site` writes today", async () => {
+  it("is what the Pages workflow's `npm run site` writes today", async () => {
+    const date = /npm run site -- --date (\S+)/.exec(readFileSync(join(root, ".github/workflows/pages.yml"), "utf8"))?.[1];
     const site = tempDir();
     cpSync(join(root, "site", "assets"), join(site, "assets"), { recursive: true });
-    writeSiteData({ runsDir: join(root, "runs"), siteDir: site });
+    writeSiteData({ runsDir: join(root, "runs"), siteDir: site, ...(date === undefined ? {} : { date }) });
     await bundlePage(join(root, "src/page/main.ts"), join(site, "app.js"));
     for (const name of ["report-data.js", "scene.js", "morning-report.md", "onboarding.md", "onboarding.html", "app.js"]) {
-      expect(read(site, name) === read(root, "site", name), `site/${name} is out of date: run npm run site`).toBe(true);
+      expect(read(site, name) === read(root, "site", name), `site/${name} is out of date: run the npm run site command in pages.yml`).toBe(true);
     }
   });
 
