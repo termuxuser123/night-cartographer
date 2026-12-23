@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MORNING_REPORT_SCHEMA } from "../report/json.js";
 import { tempDir } from "../test-helpers.js";
-import { newestDate, parseSiteArgs, writeSiteData } from "./build.js";
+import { newestDate, parseSiteArgs, writeHandoverPage, writeReportSiteData, writeSiteData } from "./build.js";
 import { bundlePage } from "./bundle.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -84,6 +84,48 @@ describe("the site's data", () => {
 
   it("refuses a file that is not a morning report", () => {
     expect(() => writeSiteData({ runsDir: runsDir({ "2026-12-22": { schema: "other" } }), siteDir: siteDir() })).toThrow("is not a nightshift.morning-report/v1 report");
+  });
+
+  it("writes site data from explicit report, markdown, and onboarding paths", () => {
+    const dir = tempDir();
+    const reportJsonPath = join(dir, "custom-report.json");
+    const reportMarkdownPath = join(dir, "custom-report.md");
+    const onboardingPath = join(dir, "custom-onboarding.md");
+    writeFileSync(reportJsonPath, JSON.stringify(night({ date: "2026-12-20" })));
+    writeFileSync(reportMarkdownPath, "# Custom report\n");
+    writeFileSync(onboardingPath, "# Onboarding\n\n- fact\n");
+    const site = siteDir();
+    writeReportSiteData({ siteDir: site, reportJsonPath, reportMarkdownPath, onboardingPath });
+    expect(read(site, "morning-report.md")).toBe("# Custom report\n");
+    expect(read(site, "onboarding.md")).toBe("# Onboarding\n\n- fact\n");
+    expect(read(site, "onboarding.html")).toContain("<li>fact</li>");
+    expect(read(site, "report-data.js")).toContain('"date":"2026-12-20"');
+
+    writeReportSiteData({ siteDir: site, reportJsonPath });
+    expect(existsSync(join(site, "morning-report.md"))).toBe(false);
+    expect(existsSync(join(site, "onboarding.md"))).toBe(false);
+    expect(existsSync(join(site, "onboarding.html"))).toBe(false);
+    expect(read(site, "report-data.js")).toContain('window.NIGHTSHIFT_LINKS = {"report":null,"onboarding":null};');
+  });
+
+  it("builds a standalone handover page and replaces an older directory for the same date", () => {
+    const dir = tempDir();
+    const reportJsonPath = join(dir, "morning-2026-12-20.json");
+    writeFileSync(reportJsonPath, JSON.stringify(night({ date: "2026-12-20" })));
+    const pageDir = join(dir, "site-2026-12-20");
+    mkdirSync(pageDir, { recursive: true });
+    writeFileSync(join(pageDir, "stale.txt"), "leftover");
+    writeHandoverPage({ siteDir: pageDir, reportJsonPath });
+    expect(existsSync(join(pageDir, "stale.txt"))).toBe(false);
+    for (const file of ["index.html", "style.css", "app.js", "report-data.js", "scene.js"]) {
+      expect(existsSync(join(pageDir, file)), file).toBe(true);
+    }
+    expect(read(pageDir, "app.js")).toBe(read(root, "site", "app.js"));
+    expect(existsSync(join(pageDir, "assets", "william-card.png"))).toBe(true);
+
+    const fileTarget = join(dir, "not-a-dir");
+    writeFileSync(fileTarget, "plain");
+    expect(() => writeHandoverPage({ siteDir: fileTarget, reportJsonPath })).toThrow("is not a directory");
   });
 });
 

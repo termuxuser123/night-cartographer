@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readRunLog, type RunLogLine } from "../gatekeeper/run-log.js";
 import { runLogPath } from "../gatekeeper/sonar-fix.js";
 import { tempDir } from "../test-helpers.js";
@@ -9,7 +9,7 @@ import type { TirionRunner } from "../tirion/runner.js";
 import { discordCard, type DiscordEmbed } from "./card.js";
 import { parseReportArgs, runReport } from "./cli.js";
 import { nightFacts, parseFixJobId, selectNight } from "./facts.js";
-import { aiOpener, cleanOpener, generateReport, onboardingPath, openerFacts, postToDiscord, reportJsonPath, reportPath, type PostFetch } from "./generate.js";
+import { aiOpener, cleanOpener, generateReport, onboardingPath, openerFacts, postToDiscord, reportJsonPath, reportPath, reportSiteDir, type PostFetch } from "./generate.js";
 import { MORNING_REPORT_SCHEMA } from "./json.js";
 import { MAX_LIST, checkTimeZone, formatDuration, renderReport } from "./render.js";
 
@@ -678,5 +678,133 @@ describe("claims, contradictions and onboarding in morning report", () => {
     expect(checked).not.toContain("amounts are dollars");
     expect(checked).not.toContain("a.unit");
     expect(notVerified).toContain("Not verified: ");
+  });
+});
+
+describe("handover page for every run", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+
+  it("writes the page folder with index.html, app.js, assets and that night's data regardless of cwd", async () => {
+    const dataDir = dataDirWith("good");
+    const messages: string[] = [];
+    const prevCwd = process.cwd();
+    const otherCwd = tempDir();
+    let r: Awaited<ReturnType<typeof generateReport>>;
+    try {
+      process.chdir(otherCwd);
+      r = await generateReport({ dataDir, timeZone: "UTC", now: NOW, log: (m) => void messages.push(m) });
+    } finally {
+      process.chdir(prevCwd);
+    }
+    const pageDir = reportSiteDir(dataDir, r.date);
+    expect(r.siteDir).toBe(pageDir);
+    expect(messages).toContain(`handover page written to ${join(pageDir, "index.html")}`);
+    for (const file of ["index.html", "style.css", "app.js", "report-data.js", "scene.js", "morning-report.md", "onboarding.md", "onboarding.html"]) {
+      expect(existsSync(join(pageDir, file)), file).toBe(true);
+    }
+    expect(readFileSync(join(pageDir, "app.js"), "utf8")).toBe(readFileSync(join(root, "site", "app.js"), "utf8"));
+    expect(readFileSync(join(pageDir, "index.html"), "utf8")).toBe(readFileSync(join(root, "site", "index.html"), "utf8"));
+    expect(readFileSync(join(pageDir, "style.css"), "utf8")).toBe(readFileSync(join(root, "site", "style.css"), "utf8"));
+    expect(existsSync(join(pageDir, "assets", "scene.svg"))).toBe(true);
+    expect(existsSync(join(pageDir, "assets", "fonts", "CourierPrime-Regular.ttf"))).toBe(true);
+    expect(existsSync(join(pageDir, "assets", "william", "neutral-1.svg"))).toBe(true);
+    const png = readFileSync(join(pageDir, "assets", "william-card.png"));
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([256, 256]);
+    const reportData = readFileSync(join(pageDir, "report-data.js"), "utf8");
+    expect(reportData).toContain(`"date":"${r.date}"`);
+    expect(reportData).toContain('"prNumber":3');
+    expect(reportData).toContain('window.NIGHTSHIFT_LINKS = {"report":"morning-report.md","onboarding":"onboarding.html"};');
+    expect(readFileSync(join(pageDir, "morning-report.md"), "utf8")).toBe(r.markdown);
+  });
+
+  it("replaces an earlier page for the same date without deleting anything outside site-<date>/", async () => {
+    const dataDir = dataDirWith("good");
+    const first = await generateReport({ dataDir, timeZone: "UTC", now: NOW });
+    const pageDir = reportSiteDir(dataDir, first.date);
+    const staleInPage = join(pageDir, "old-file.txt");
+    const siblingReport = join(dataDir, "reports", "morning-2026-12-19.md");
+    const otherSite = join(dataDir, "reports", "site-2026-12-19");
+    mkdirSync(otherSite, { recursive: true });
+    writeFileSync(staleInPage, "stale");
+    writeFileSync(siblingReport, "keep me");
+    writeFileSync(join(otherSite, "index.html"), "keep other night");
+
+    await generateReport({ dataDir, timeZone: "UTC", now: NOW + 60_000 });
+    expect(existsSync(staleInPage)).toBe(false);
+    expect(existsSync(join(pageDir, "index.html"))).toBe(true);
+    expect(readFileSync(siblingReport, "utf8")).toBe("keep me");
+    expect(readFileSync(join(otherSite, "index.html"), "utf8")).toBe("keep other night");
+  });
+
+  it("still writes reports, posts to Discord, and logs one line when the handover page cannot be made", async () => {
+    const dataDir = dataDirWith("good");
+    const messages: string[] = [];
+    const sent: string[] = [];
+    const r = await generateReport({
+      dataDir,
+      timeZone: "UTC",
+      now: NOW,
+      siteSourceDir: join(tempDir(), "missing-site"),
+      discordWebhookUrl: "https://discord.test/hook/secret",
+      discordFetch: async (_url, init) => {
+        sent.push(init.body);
+        return { ok: true, status: 204 };
+      },
+      log: (m) => void messages.push(m),
+    });
+    expect(r.siteDir).toBeUndefined();
+    expect(existsSync(r.path)).toBe(true);
+    expect(existsSync(r.jsonPath)).toBe(true);
+    expect(existsSync(r.onboardingPath)).toBe(true);
+    expect(r.posted).toBe(true);
+    expect(sent).toHaveLength(1);
+    const failLines = messages.filter((m) => m.startsWith("handover page not written: "));
+    expect(failLines).toHaveLength(1);
+    expect(failLines[0]).not.toContain("\n");
+
+    // Also survives a dynamic import() failure (for example when a devDependency is missing).
+    vi.resetModules();
+    vi.doMock("@resvg/resvg-js", () => ({
+      get Resvg() {
+        throw new Error("Cannot find package '@resvg/resvg-js'\nsecond line");
+      },
+    }));
+    try {
+      const { generateReport: generateWithBrokenImport } = await import("./generate.js");
+      const importMsgs: string[] = [];
+      const importSent: string[] = [];
+      const r2 = await generateWithBrokenImport({
+        dataDir: dataDirWith("good"),
+        timeZone: "UTC",
+        now: NOW,
+        discordWebhookUrl: "https://discord.test/hook/secret",
+        discordFetch: async (_url, init) => {
+          importSent.push(init.body);
+          return { ok: true, status: 204 };
+        },
+        log: (m) => void importMsgs.push(m),
+      });
+      expect(r2.siteDir).toBeUndefined();
+      expect(existsSync(r2.path)).toBe(true);
+      expect(existsSync(r2.jsonPath)).toBe(true);
+      expect(existsSync(r2.onboardingPath)).toBe(true);
+      expect(r2.posted).toBe(true);
+      expect(importSent).toHaveLength(1);
+      const importFailLines = importMsgs.filter((m) => m.startsWith("handover page not written: "));
+      expect(importFailLines).toHaveLength(1);
+      expect(importFailLines[0]).not.toContain("\n");
+      expect(importFailLines[0]).toContain("@resvg/resvg-js");
+    } finally {
+      vi.doUnmock("@resvg/resvg-js");
+      vi.resetModules();
+    }
+  });
+
+  it("writes the handover page when invoked via nightshift report (runReport)", async () => {
+    const dataDir = dataDirWith("good");
+    const r = await runReport({ dataDir, timeZone: "UTC", configPath: join(dataDir, "none.yaml"), aiOpener: false }, () => undefined, { env: {}, now: () => NOW });
+    expect(r.siteDir).toBe(reportSiteDir(dataDir, r.date));
+    expect(existsSync(join(r.siteDir!, "index.html"))).toBe(true);
+    expect(existsSync(join(r.siteDir!, "report-data.js"))).toBe(true);
   });
 });

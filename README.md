@@ -121,6 +121,8 @@ npm run site            # Rebuild site/ from the newest runs/<date>/ (the live p
 
 `site/index.html` is the morning report as a page. It opens from disk or from GitHub Pages. Its data, `app.js` and the plain copies are generated, so commit them after changing `src/page/` or a report; a test fails when they are out of date.
 
+Every run makes its own report, onboarding guide and handover page in `data/reports/` (`site-<date>/`). The live page is not updated automatically, on purpose: the report lists security findings, so a person decides what becomes public, and the live page stays on Dec 22, the night in the demo video. To publish another night: copy its report files to `runs/<date>/`, change the date in `.github/workflows/pages.yml`, run `npm run site -- --date <date>`, and open a PR.
+
 See [AGENTS.md](AGENTS.md) for repository conventions and `.env.example` for environment variables (never commit or print `.env`).
 
 ### Operational scripts (Linux/bash)
