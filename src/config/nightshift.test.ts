@@ -388,3 +388,13 @@ describe("report.site_url", () => {
     expect(loadNightshiftConfig(REPO_CONFIG).report.siteUrl).toBe("https://termuxuser123.github.io/night-cartographer/");
   });
 });
+
+describe("nightshift.example.yaml", () => {
+  it("is a complete starter config with a small budget", () => {
+    const cfg = loadNightshiftConfig(fileURLToPath(new URL("../../nightshift.example.yaml", import.meta.url)));
+    expect(cfg.repos).toHaveLength(1);
+    expect(cfg.repos[0]).toMatchObject({ fork: "your-name/your-repo", testCommand: "npm test", issues: { exclude: ["**/migrations/**"] } });
+    expect(cfg.sonarFix.topIssues).toBe(5);
+    expect(cfg.budget.maxTirionRunsPerNight).toBe(10);
+  });
+});
