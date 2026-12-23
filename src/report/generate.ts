@@ -18,6 +18,7 @@ const reportsDir = (dataDir: string): string => join(dataDir, "reports");
 export const reportPath = (dataDir: string, date: string, outDir = reportsDir(dataDir)): string => join(outDir, `morning-${date}.md`);
 export const reportJsonPath = (dataDir: string, date: string, outDir = reportsDir(dataDir)): string => join(outDir, `morning-${date}.json`);
 export const onboardingPath = (dataDir: string, outDir = reportsDir(dataDir)): string => join(outDir, "onboarding.md");
+export const reportSiteDir = (dataDir: string, date: string, outDir = reportsDir(dataDir)): string => join(outDir, `site-${date}`);
 
 /** Default HTTP timeout for Discord webhook posts. */
 export const DEFAULT_DISCORD_TIMEOUT_MS = 15_000;
@@ -144,6 +145,8 @@ export interface GenerateOptions {
   /** `report.site_url`: the card links to the page and shows William's face from there. */
   readonly siteUrl?: string;
   readonly discordFetch?: PostFetch;
+  /** Override for the committed `site/` shell directory (for tests). */
+  readonly siteSourceDir?: string;
   readonly log?: (message: string) => void;
 }
 
@@ -153,6 +156,7 @@ export interface GeneratedReport extends MorningReport {
   readonly path: string;
   readonly jsonPath: string;
   readonly onboardingPath: string;
+  readonly siteDir?: string;
   readonly posted: boolean;
 }
 
@@ -190,6 +194,24 @@ export async function generateReport(options: GenerateOptions): Promise<Generate
   writeFileSync(jsonPath, `${JSON.stringify(json, null, 2)}\n`);
   writeFileSync(onboardPath, onboardingMarkdown(facts.claims));
   log(`morning report written to ${path}, ${jsonPath}, and ${onboardPath}`);
+  let siteDir: string | undefined;
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(report.date)) throw new Error(`unexpected report date: ${report.date}`);
+    const targetSiteDir = reportSiteDir(options.dataDir, report.date, outDir);
+    const { writeHandoverPage } = await import("../site/build.js");
+    writeHandoverPage({
+      siteDir: targetSiteDir,
+      reportJsonPath: jsonPath,
+      reportMarkdownPath: path,
+      onboardingPath: onboardPath,
+      ...(options.siteSourceDir === undefined ? {} : { sourceSiteDir: options.siteSourceDir }),
+    });
+    siteDir = targetSiteDir;
+    log(`handover page written to ${join(targetSiteDir, "index.html")}`);
+  } catch (error) {
+    const reason = (error instanceof Error ? error.message : String(error)).replaceAll(/\s+/g, " ").trim() || "unknown error";
+    log(`handover page not written: ${reason}`);
+  }
   let posted = false;
   if (options.discordWebhookUrl) {
     try {
@@ -200,5 +222,5 @@ export async function generateReport(options: GenerateOptions): Promise<Generate
       log(error instanceof Error ? error.message : String(error));
     }
   }
-  return { ...report, facts, json, path, jsonPath, onboardingPath: onboardPath, posted };
+  return { ...report, facts, json, path, jsonPath, onboardingPath: onboardPath, ...(siteDir === undefined ? {} : { siteDir }), posted };
 }

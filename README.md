@@ -84,6 +84,48 @@ On Dec 22 it checked 205 claims from Actual's docs and code (178 verified, 27 no
 - Switch to the fallback model on provider errors, not only on usage limits.
 - The Mapper's verifier can't cite files in `node_modules` when dependencies aren't installed (4 claims), and it compared two different cases once (the false positive above).
 
+## Run it on your own repo
+
+You need Linux, Node 22 or newer, 25 GB of free disk, [Tirion](https://www.tirioncode.com) with a model provider set up, and the Omega CLI (`npm install -g @future-agi/omega@1.5.0`, the version we ran).
+
+1. **Connect your repo to SonarQube Cloud.** Import it at [sonarcloud.io](https://sonarcloud.io), and check that a pull request gets a quality gate result. The agents wait for that result on every PR.
+2. **Get the code and make two files:**
+   ```bash
+   git clone https://github.com/termuxuser123/night-cartographer.git && cd night-cartographer
+   npm ci
+   cp nightshift.example.yaml my-repo.yaml
+   cp .env.example .env
+   ```
+3. **Fill them in.**
+   - `my-repo.yaml`: the lines marked CHANGE (repo, branch, SonarQube project key, test command).
+   - `.env`: `SONAR_TOKEN`, `SONAR_ORGANIZATION` and `GITHUB_TOKEN` (it must be able to push branches and open PRs on your repo). For a Discord card in the morning, add `DISCORD_WEBHOOK_URL`. Never commit this file.
+4. **Start it.** This checks the setup first (keys, SonarQube, GitHub, your tests, disk) and says what is wrong instead of starting a broken night:
+   ```bash
+   NIGHTSHIFT_CONFIG=my-repo.yaml NIGHTSHIFT_RUN_HOURS=1 ./scripts/start-night.sh
+   ```
+   Begin with one hour, then use `NIGHTSHIFT_RUN_HOURS=8` for a full night. `./scripts/stop-night.sh` stops it.
+5. **In the morning**, open `data/reports/site-<date>/index.html`. The PRs are on your repo, waiting for you: the agents never merge.
+
+The starter config allows 10 agent runs a night, so a first try stays small. `nightshift.yaml` is our own config and explains every setting, including separate test commands for each package in a monorepo.
+
+## Put the page on your own website
+
+`data/reports/site-<date>/` is a plain folder of static files. It needs no server and no build, so any web host works. **The report lists security findings: only publish it for a public repo, or put it behind a login.**
+
+| Host | Command |
+|---|---|
+| Your own server | `rsync -a --delete data/reports/site-<date>/ you@server:/var/www/night/` (`--delete` empties that folder first, so give the page its own) |
+| Netlify | `npx netlify-cli deploy --prod --dir data/reports/site-<date>` |
+| Vercel | `npx vercel deploy --prod data/reports/site-<date>` |
+| Cloudflare Pages | `npx wrangler pages deploy data/reports/site-<date>` |
+
+To link the page from the Discord card, set its address in your config:
+
+```yaml
+report:
+  site_url: https://night.example.com/
+```
+
 ## Running it on a private repo
 
 The live page is public because this demo runs on a public open-source repo. For a private repo, don't publish it: the report contains security triage and internal code details. Download the `site/` artifact from CI, or host it behind your company's login.
@@ -120,6 +162,8 @@ npm run site            # Rebuild site/ from the newest runs/<date>/ (the live p
 ```
 
 `site/index.html` is the morning report as a page. It opens from disk or from GitHub Pages. Its data, `app.js` and the plain copies are generated, so commit them after changing `src/page/` or a report; a test fails when they are out of date.
+
+Every run makes its own report, onboarding guide and handover page in `data/reports/` (`site-<date>/`). The live page is not updated automatically, on purpose: the report lists security findings, so a person decides what becomes public, and the live page stays on Dec 22, the night in the demo video. To publish another night: copy its report files to `runs/<date>/`, change the date in `.github/workflows/pages.yml`, run `npm run site -- --date <date>`, and open a PR.
 
 See [AGENTS.md](AGENTS.md) for repository conventions and `.env.example` for environment variables (never commit or print `.env`).
 

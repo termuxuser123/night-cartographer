@@ -1,0 +1,29 @@
+# A small config for your own repo. Copy it, fill in the five lines marked CHANGE, and start with:
+#   NIGHTSHIFT_CONFIG=my-repo.yaml ./scripts/start-night.sh
+# Every other setting is explained in nightshift.yaml.
+
+repos:
+  - name: my-repo # CHANGE: any short name
+    fork: your-name/your-repo # CHANGE: owner/repo on GitHub; the agents push branches and open PRs here, never merge
+    defaultBranch: main # CHANGE if yours is different
+    sonarProjectKey: your-name_your-repo # CHANGE: SonarQube Cloud > your project > Information
+    installCommand: npm ci
+    testCommand: npm test # CHANGE: must pass on the default branch before a night can start
+    issues:
+      # Files the agents must never edit. A fix that touches one is rejected.
+      exclude: ["**/migrations/**"]
+
+# `profile` is a name from `tirion providers list`. The fallback is used when the others hit a usage limit, so a
+# different provider works best there.
+models:
+  fixer: { profile: claude-plan, model: claude-sonnet-5-6 }
+  mapper: { profile: claude-plan, model: claude-haiku-5-5 }
+  verifier: { profile: claude-plan, model: claude-sonnet-5-6 }
+  reporter: { profile: claude-plan, model: claude-haiku-5-5 }
+  fallback: { profile: google, model: gemini-3.8-flash }
+
+# Start small: 5 issues per sweep and at most 10 agent runs. Our own nights use 25 and 80.
+sonar_fix:
+  top_issues: 5
+budget:
+  max_tirion_runs_per_night: 10
