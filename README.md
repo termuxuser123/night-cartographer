@@ -136,6 +136,7 @@ The live page is public because this demo runs on a public open-source repo. For
 - **Omega** (`@future-agi/omega-core`): durable runs, work queue, sagas, subagent supervisor.
 - **SonarQube Cloud**: quality gate on this repo and on every fix PR.
 - **Claude Code** (Anthropic): planning, writing the prompts for Tirion, reviewing Tirion's code, watching the run, the design mockup, and the art (William and the desk scene).
+- **Qwen3-TTS**: William's voice in the demo video. The voice is synthetic.
 - Courier Prime font (SIL Open Font License, in `site/assets/fonts/`).
 
 ## CLI commands
